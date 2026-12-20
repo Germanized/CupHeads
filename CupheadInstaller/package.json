@@ -1,11 +1,12 @@
 {
   "name": "cupheads-installer",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "Installer for the CupHeads multiplayer mod",
   "author": "Germanized / Sh0kr",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test tests/*.test.js",
     "predist": "node scripts/copy-dll.js",
     "dist": "electron-builder --win portable"
   },
@@ -13,16 +14,30 @@
     "appId": "com.cupheads.installer",
     "productName": "CupHeads",
     "win": {
-      "target": [{ "target": "portable", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "assets/cupheads.ico",
-      "signAndEditExecutable": false
+      "signExecutable": false
     },
     "extraResources": [
-      { "from": "assets", "to": "assets", "filter": ["**/*"] }
+      {
+        "from": "assets",
+        "to": "assets",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "files": [
       "main.js",
       "preload.js",
+      "setup.js",
       "renderer/**",
       "node_modules/**"
     ],
@@ -31,10 +46,20 @@
     }
   },
   "dependencies": {
-    "adm-zip": "^0.5.10"
+    "adm-zip": "0.6.1"
+  },
+  "engines": { "node": ">=22.16.0" },
+  "overrides": {
+    "tar": "8.1.10",
+    "app-builder-lib": {
+      "@electron/asar": "4.3.4",
+      "@electron/universal": "3.0.6",
+      "minimatch": "11.0.19",
+      "semver": "7.8.6"
+    }
   },
   "devDependencies": {
-    "electron": "^28.3.3",
-    "electron-builder": "^24.13.3"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
   }
 }

@@ -1,0 +1,247 @@
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url("type/ibm-plex-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Cuphead Vogue";
+  font-weight: 800;
+  src: local("CupheadVogue-ExtraBold"), local("CupheadVogue ExtraBold");
+}
+@font-face {
+  font-family: Jost;
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("type/jost.woff2") format("woff2");
+}
+:root { background:#040407; font-family:"IBM Plex Sans","Segoe UI",system-ui,sans-serif }
+main,.workspace,.display { grid-template-columns:minmax(0,1fr) }
+body { grid-template-columns:minmax(0,1fr) }
+h2 { font-family:Jost,"IBM Plex Sans",sans-serif }
+#appearance::after { right:0 }
+#content [data-choice] { justify-content:start; gap:14px; padding-block:13px }
+[data-choice] svg { margin-left:auto }
+[data-choice]::before {
+  content:""; width:46px; height:32px; border-radius:9px;
+  background: radial-gradient(at bottom right, #ae80ff, #4a4dff 37%, #171635 64%, black);
+  box-shadow:inset 0 0 1px #ffffff61;
+}
+[data-choice=sunset]::before { background:linear-gradient(135deg,#13101c 20%,#ef6424 49%,#02768f 68%,#021023) }
+[data-choice=cupheads]::before { background:linear-gradient(135deg,#260e19 15%,#ed3829 45%,#ffddad 51%,#277bf0 62%,#060938) }
+[data-choice=arcade]::before { background:radial-gradient(circle at 32% 58%,#ff5a44 17%,#15151b 19% 23%,transparent 25%), radial-gradient(circle at 70% 43%,#439bed 17%,#15151b 19% 23%,transparent 25%),#39393f }
+#toast { left:0; right:0 }
+body:not(.glass) #wave,.glass .controls,.glass .legend { display:none }
+.glass {
+  --paper: #fafafe;
+  --soft: #b1b4cb;
+  --pad: clamp(26px,5vw,44px);
+  --outer: #3b24a7;
+  --flare: #a570ff;
+  --core: #496eff;
+  --tail: #142dc9;
+  --light:#819aff;
+  --indicator: #b6baff;
+}
+[data-skin=sunset] {
+  --outer:#a62c00;
+  --flare:#ff7914;
+  --core:#17a1bc;
+  --tail:#005b77;
+  --light:#ff975c;
+  --indicator: #ffbd8a;
+  --soft: #c2bcc5;
+}
+[data-skin=cupheads] {
+  --outer:#ad1819;
+  --flare:#ff4132;
+  --core:#358afe;
+  --tail:#003875;
+  --light:#ffce8a;
+  --indicator:#94c5ff;
+}
+.glass .lettering use:last-child { fill:#fff4df }
+.glass main {
+  position:relative; isolation:isolate;
+  background:#06070d;
+  grid-template-rows:clamp(71px,15vh,102px) auto;
+}
+.glass main::before {
+  position:absolute; content:""; inset:0; z-index:-1; border-radius:inherit;
+  background:linear-gradient(90deg,#080910ec,#080910ba 43%,#08091000 73%),
+    linear-gradient(180deg,#03030899 0%,#03030800 26%,#0303082b 41%,#07080ec4 68%,#070810ed 86%);
+}
+.glass #wave {
+  position:absolute; z-index:-2; inset:0; width:100%; height:100%; border-radius:inherit; overflow:hidden;
+  stroke:none;
+  transition: transform 550ms cubic-bezier(.2,0,.1,1), opacity 250ms;
+  transform-origin:70% 40%;
+}
+.glass main { overflow:clip }
+.glass main:has(.primary:hover:enabled) #wave { transform:scale(1.055) translate(1%,-1%) }
+.glass main.busy #wave { transform:translate(7%,3%) scale(1.17); opacity:.7 }
+.glass .primary svg, .path svg { transition:transform var(--quick) }
+.glass .primary:hover:enabled svg { transform:translateY(2px) }
+.path:hover svg { transform:translateX(2px) }
+.path::after { content:""; position:absolute; inset:-5px -3px }
+.busy .primary svg { animation:turn 1s linear infinite }
+@keyframes turn { to { transform:rotate(360deg) } }
+#content p { white-space:pre-line }
+#detail { overflow-wrap:anywhere }
+.glass header {
+  box-shadow:none;
+  background:none;
+  gap:22px;
+}
+.glass h1 { width:clamp(135px,20vw,169px); margin-right:auto; transform:translateX(-3%) }
+.glass .lettering { filter: none }
+.glass .lettering use { display:none }
+.glass .lettering use:last-child { display:block; fill:#fff }
+.glass #notes { color:#fafaff; font-weight:550; font-size:14px }
+.glass #notes svg { transform:rotate(-45deg) }
+.glass #notes:hover svg { transform:translate(2px,-2px) rotate(-45deg) }
+.glass .workspace {
+  min-height:clamp(404px,85vh,586px);
+  grid-template-rows: minmax(96px,1fr) auto auto;
+  gap:clamp(19px,4.3vh,30px);
+  padding:0 var(--pad) clamp(19px,5vh,38px);
+}
+.glass .state { flex-direction:column; justify-content:center; align-items:stretch; gap:0 }
+.glass #headline { font-size:clamp(34px,5.5vw,48px); font-weight:800; letter-spacing:-.02em; line-height:1.12; text-transform:uppercase }
+.glass #headline { font-family:"Cuphead Vogue",Jost,sans-serif }
+.glass #detail { margin-top:12px; font-size:clamp(14px,2.05vw,17px); letter-spacing:-.014em; font-weight:425; color:#c7c9da }
+.glass #percent {
+  position:absolute; top:50%; right:0; transform:translateY(-50%);
+  font-size:clamp(28px,5.9vw,51px); letter-spacing:-.055em; font-weight:500; color:white;
+}
+.glass #bar { bottom:0; height:6px }
+.glass progress::-webkit-progress-bar { background:#ffffff1a }
+.glass progress::-webkit-progress-value { background:linear-gradient(90deg,var(--core),#e7edff) }
+.glass .display {
+  padding: 0 clamp(18px,3.4vw,30px);
+  border:0;
+  border-radius:clamp(18px,3.5vw,28px);
+  background:linear-gradient(120deg, #181924d9, #171931a1 83%,#15162acf);
+  grid-template-rows:repeat(3,clamp(65px,13.4vh,93px));
+  box-shadow:inset 0 1px 1px #ffffff29, inset 0 -1px 1px #ffffff0a,0 10px 30px #0001;
+  backdrop-filter:blur(26px);
+}
+.glass .display li { gap:16px }
+.glass .display li + li { border-color:#ffffff15 }
+.glass .display li>svg {
+  width:clamp(38px,5.8vw,48px); height:clamp(38px,5.8vw,48px);
+  border-radius:50%; padding:clamp(8px,1.35vw,12px);
+  background:#ffffff0c; color:#efeffa;
+  box-shadow:inset 0 1px 0 #ffffff0f,0 3px 7px #0001;
+}
+.glass .display strong { font-size:17px; font-weight:600; letter-spacing:-.02em; color:#fafaff }
+.glass .display div span,.glass .path { font-size:14px; letter-spacing:-.01em; line-height:1.5; font-weight:420 }
+.glass .status { gap:9px; font-size:14px; font-weight:550; letter-spacing:-.01em }
+.glass .status::after { display:none }
+.glass .status::before {
+  content:""; border-radius:50%; width:16px; height:16px; box-shadow:inset 0 0 0 1.5px currentColor;
+  background:linear-gradient(currentColor,currentColor) no-repeat center / 7px 1.5px;
+}
+.glass [data-light=ok]::before {
+  color:#77e1b0;
+  background:
+    linear-gradient(45deg,transparent 31%,currentColor 33% 55%,transparent 58%) no-repeat 4px 7px/4px 5px,
+    linear-gradient(-45deg,transparent 38%,currentColor 40% 57%,transparent 61%) no-repeat 6px 5px/6px 7px;
+}
+.glass [data-light=action]::before {
+  transform:rotate(180deg);
+  background:
+    linear-gradient(currentColor,currentColor) no-repeat center/1.5px 8px,
+    linear-gradient(135deg,transparent 32%,currentColor 35% 58%,transparent 60%) no-repeat 4px 4px/4px 5px,
+    linear-gradient(-135deg,transparent 32%,currentColor 35% 58%,transparent 60%) no-repeat 8px 4px/4px 5px;
+}
+.glass main::after {
+  content:""; position:absolute; inset:auto 0 0; height:clamp(134px,28vh,196px);
+  z-index:-1; pointer-events:none; border-radius:inherit;
+  background:
+    radial-gradient(ellipse 49% 81% at 89% 114%,transparent 37%,color-mix(in srgb,var(--core) 46%,transparent) 58%,transparent 85%),
+    radial-gradient(ellipse 47% 94% at 105% 110%,var(--tail),transparent 92%),
+    radial-gradient(ellipse 44% 85% at -6% 116%,transparent 42%,color-mix(in srgb,var(--flare) 52%,transparent) 66%,transparent 89%),
+    radial-gradient(ellipse 42% 100% at -2% 108%,color-mix(in srgb,var(--outer) 70%,transparent),transparent 87%);
+}
+.glass .key { --height:clamp(44px,7.7vh,54px) }
+.key > :not(.lens) { position:relative; text-shadow:0 1px 3px #0008 }
+.lens {
+  position:absolute; inset:0; pointer-events:none; border-radius:inherit;
+  box-shadow:inset 0 0 0 1px #ffffff36, inset 0 2px 4px #ffffff26,
+    inset 0 -2px 3px #ffffff1a, inset 0 -4px 5px #0004,0 3px 5px #0004;
+}
+.lens::before,.lens::after {
+  content:""; position:absolute; inset:0; border-radius:inherit; padding:1.3px;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  mask-composite:exclude;
+  background:linear-gradient(142deg,#fff4,#ffff 12%,#fff0 34% 61%,#fffe 88%,#fff1);
+}
+.lens::after {
+  inset:2px; padding:2px; opacity:.48;
+  background:
+    radial-gradient(ellipse 44px 13px at var(--shine,24%) 0%,white,transparent),
+    linear-gradient(145deg,#fff0 25%,#fff3 36%,#fff0 50% 68%,#fff8 78%,#fff0 90%);
+  transition:opacity var(--quick);
+}
+.key:hover:enabled .lens::after { opacity:1 }
+.key:active:enabled .lens { box-shadow:inset 0 2px 6px #0007,inset 0 0 0 1px #fff6 }
+#options svg,#verify svg { transition:transform 350ms cubic-bezier(.23,1,.32,1) }
+#options:hover:enabled svg { transform:rotate(45deg) }
+#verify:hover:enabled svg { transform:rotate(-35deg) }
+.glass #appearance { --height:40px }
+.glass #preview { font-size:14px; color:var(--soft) }
+.glass .primary {
+  --height:clamp(46px,8.7vh,60px);
+  font-size:17px; font-weight:600;
+  min-width:max(35%,223px);
+}
+.glass #appearance::after { top:calc(100% + 8px); bottom:auto }
+.glass dialog,.glass #toast {
+  background:linear-gradient(128deg,#1c1c29fa,#161723ed);
+  border:1px solid #ffffff14;
+  box-shadow:0 20px 55px #03030785,inset 0 1px 0 #ffffff13;
+}
+.glass dialog { border-radius:24px }
+.glass dialog::backdrop { backdrop-filter:blur(12px); background:#06061070 }
+@media(max-height:560px) {
+  .glass .workspace { gap:17px; padding-bottom:19px }
+  .glass #headline { font-size:34px }
+  .glass #detail { font-size:14px; margin-top:7px }
+  .glass .display strong { font-size:15px }
+  .glass .display div span,.glass .path,.glass .status { font-size:13px }
+}
+@media(max-width:670px) {
+  .glass .display li { gap:11px }
+  .glass .status { gap:7px }
+  .glass .display div span,.glass .path,.glass .status { font-size:13px }
+  .glass .primary { font-size:16px; min-width:205px }
+}
+@media(max-width:530px) {
+  .glass { --pad:16px }
+  .glass header { height:auto; gap:12px }
+  .glass h1 { width:113px }
+  .glass #notes { font-size:13px; gap:2px }
+  .glass #headline { font-size:32px }
+  .glass .state { display:flex; padding-block:12px }
+  .glass .state>div { display:block }
+  .glass .busy #headline { font-size:25px }
+  .glass #wave { opacity:.43 }
+  .glass #percent { top:32px; bottom:auto; font-size:18px }
+  .glass #detail { max-width:82%; font-size:14px }
+  .glass .display { padding-inline:14px }
+  .glass .display li { gap:7px }
+  .glass .status { font-size:12px }
+  .glass .display strong { font-size:15px }
+  .glass .display div span,.glass .path { font-size:12px }
+  .glass .workspace { gap:18px; padding-bottom:20px }
+  #appearance::after { right:-7px }
+}
+@media(forced-colors:active) {
+  #wave,.lens,.glass main::after { display:none }
+  .glass .lettering use:last-child { fill: CanvasText }
+  .glass .display { border:1px solid CanvasText }
+  .glass .key { color:ButtonText }
+}

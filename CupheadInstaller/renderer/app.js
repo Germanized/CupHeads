@@ -1,454 +1,282 @@
 'use strict';
 
-window.onerror = (msg, src, line, col, err) => {
-  const el = document.getElementById('global-error');
-  if (el) {
-    el.textContent = 'JS Error: ' + msg + ' (' + src + ':' + line + ')';
-    el.style.display = 'block';
+const $ = id => document.getElementById(id);
+let api = window.installer;
+let selection;
+let version;
+let installing = false;
+let busy = false;
+let timer;
+const dialog = document.querySelector('dialog');
+const caps = document.querySelectorAll('.arcade');
+const themes = { cupheads: 'CupHeads', indigo: 'Indigo', sunset: 'Sunset', arcade: 'Arcade' };
+
+function theme(name) {
+  try { localStorage.setItem('finish', name); } catch {}
+  const arcade = name === 'arcade';
+  document.body.dataset.skin = name;
+  document.body.classList.toggle('glass', !arcade);
+  // The arcade faceplate uses the space occupied by the toolbar in the glass themes.
+  if (arcade) {
+    $('percent').before($('notes'));
+    $('preview').before($('appearance'));
+  } else {
+    document.querySelector('.controls').before($('notes'), $('appearance'));
   }
-  console.error('[app]', msg, err);
+}
+
+function finish(button) {
+  try { localStorage.setItem('accent',button.dataset.tone); } catch {}
+  document.body.dataset.finish = button.dataset.tone;
+  for (const cap of caps) cap.setAttribute('aria-pressed', cap === button);
+}
+
+for (const cap of caps) {
+  cap.onclick = () => finish(cap);
+  const hint = document.createElement('div');
+  hint.className = 'hint';
+  hint.setAttribute('aria-hidden', 'true');
+  hint.textContent = cap.dataset.tip;
+  cap.append(hint);
+}
+
+document.addEventListener('keydown', event => {
+  if (busy || dialog.open || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key !== '1' && event.key !== '2') return;
+  if (document.body.dataset.skin !== 'arcade') {
+    theme(event.key === '1' ? 'cupheads' : 'indigo');
+    return;
+  }
+  const cap = caps[Number(event.key) - 1];
+  cap.classList.add('pushed');
+  finish(cap);
+});
+function release() { for (const cap of caps) cap.classList.remove('pushed'); }
+document.addEventListener('keyup', release);
+window.addEventListener('blur', release);
+
+function feedback(text) {
+  clearTimeout(timer);
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  timer = setTimeout(() => $('toast').hidden = true, 2400);
+}
+
+function lamp(id, label, light) {
+  $(id).textContent = label;
+  $(id).dataset.light = light;
+}
+
+function state(title, explanation, button, icon) {
+  $('headline').textContent = title;
+  $('detail').textContent = explanation;
+  $('action').textContent = button;
+  $('actionIcon').setAttribute('href', '#' + icon);
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $('headline').parentElement.animate([
+      { opacity: .55, transform: 'translateY(4px)' },
+      { opacity: 1, transform: 'none' }
+    ], { duration: 167, easing: 'ease-out' });
+  }
+}
+
+function panel(title, description) {
+  $('title').textContent = title;
+  $('content').replaceChildren();
+  if (description) paragraph(description);
+  dialog.showModal();
+}
+
+function paragraph(text, tag = 'p') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  $('content').append(node);
+}
+
+function option(label, perform, disabled = false, selected = false) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.disabled = disabled;
+  if (selected) {
+    button.setAttribute('aria-pressed', true);
+    const tick = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(tick.namespaceURI, 'use');
+    use.setAttribute('href', '#tick');
+    tick.append(use);
+    button.append(tick);
+  }
+  button.onclick = () => {
+    dialog.close();
+    perform();
+  };
+  $('content').append(button);
+  return button;
+}
+
+$('dismiss').onclick = () => dialog.close();
+dialog.onclick = event => {
+  if (event.target !== dialog) return;
+  const rect = dialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
 };
 
-if (typeof installer === 'undefined')
-  console.error('[app] installer is undefined - preload may have failed');
+$('notes').onclick = () => {
+  panel("What's new in " + version, 'Install this build (protocol 6) on both PCs and use the same damage setting.');
+  paragraph('Deaths and revives', 'strong');
+  paragraph('Health updates follow the hit. A second parry on the same ghost waits for the first revive to finish.');
+  paragraph('Retries and knockouts', 'strong');
+  paragraph('A restart clears old inputs. The host confirms wins and losses.');
+  paragraph('Battle Assist', 'strong');
+  paragraph('A single boss health bar marks each phase of the fight.');
+};
 
-let currentView = 0;
-let cupheadPath = null;
-let installState = null;
-let skipBepInExRepair = false;
-
-function goTo(idx, direction = 1) {
-  const views = document.querySelectorAll('.view');
-  const active = document.querySelector('.view.active');
-
-  if (active) {
-    active.classList.remove('active');
-    active.classList.add(direction >= 0 ? 'exit-left' : 'enter-left');
-    setTimeout(() => active.classList.remove('exit-left', 'enter-left'), 350);
+$('appearance').onclick = () => {
+  panel('Appearance', 'All themes stay dark. Use 1 for CupHeads or 2 for Indigo.');
+  for (const [name, label] of Object.entries(themes)) {
+    const row = option(label, () => {
+      theme(name);
+      $('appearance').focus({ preventScroll:true });
+    }, false, name === document.body.dataset.skin);
+    row.dataset.choice = name;
   }
+};
 
-  const next = views[idx];
-  next.classList.add(direction >= 0 ? 'enter-right' : 'enter-left');
-  void next.offsetWidth;
-  next.classList.remove('enter-right', 'enter-left');
-  next.classList.add('active');
 
-  document.querySelectorAll('.rail-step').forEach((el, i) => {
-    el.classList.toggle('active', i === idx);
-    el.classList.toggle('done', i < idx);
-  });
-
-  const fill = document.querySelector('.rail-fill');
-  if (fill)
-    fill.style.setProperty('--progress', ((idx / 3) * 100) + '%');
-
-  currentView = idx;
-  if (idx === 1) onEnterDetect();
-  if (idx === 2) onEnterInstall();
-}
-
-function set(id, visible) {
-  const el = document.getElementById(id);
-  if (el)
-    el.classList.toggle('hidden', !visible);
-}
-
-function setText(id, text) {
-  const el = document.getElementById(id);
-  if (el)
-    el.textContent = text;
-}
-
-function disable(id, value) {
-  const el = document.getElementById(id);
-  if (el)
-    el.disabled = value;
-}
-
-function fill(id, pct) {
-  const el = document.getElementById(id);
-  if (el)
-    el.style.width = pct + '%';
-}
-
-function setDetect(state) {
-  set('detect-scanning', state === 'scanning');
-  set('detect-notfound', state === 'notfound');
-  set('detect-found', state === 'found');
-  set('badge-row', state === 'found');
-  set('install-plan', state === 'found');
-}
-
-function setToolNote(kind, text) {
-  const el = document.getElementById('detect-tool-note');
-  if (!el) return;
-
-  if (!text) {
-    el.textContent = '';
-    el.className = 'tool-note hidden';
+function describe(result) {
+  selection = result;
+  const info = result?.state;
+  const valid = !!info?.valid;
+  $('directory').textContent = result?.dir || 'Choose a game folder…';
+  $('browse').title = result?.dir ? 'Change folder · ' + result.dir : 'Find Cuphead';
+  $('browse').setAttribute('aria-label', result?.dir ? 'Change game folder, currently ' + result.dir : 'Choose game folder');
+  $('pluginDescription').textContent = info?.matches ? 'Multiplayer mod · ' + version : 'Multiplayer mod';
+  if (!valid) {
+    state('Find Cuphead', info?.message || 'Select the folder containing Cuphead.exe.', 'Choose folder…', 'folder');
+    lamp('game', 'Not found', 'action');
+    lamp('loader', 'Waiting', 'off');
+    lamp('plugin', 'Waiting', 'off');
     return;
   }
-
-  el.textContent = text;
-  el.className = 'tool-note ' + (kind || '');
+  const legacy = info.legacy.length > 0;
+  lamp('game', 'Found · ' + (info.arch === 'x64' ? '64-bit' : '32-bit'), 'ok');
+  lamp('loader', info.hasLoader ? 'Ready' : info.hasCore ? 'Needs repair' : 'Will install', info.hasLoader ? 'ok' : 'action');
+  lamp('plugin', !info.hasPlugin ? 'Will install' : !info.matches ? 'Files differ' : legacy ? 'Cleanup needed' : 'Up to date',
+    info.matches && !legacy ? 'ok' : 'action');
+  const message = legacy ? 'Close Cuphead. Setup will remove the old LiteNetLib.dll.' : 'Close Cuphead, then update on both PCs.';
+  if (info.ready) state('Ready to play', 'Choose Multiplayer on the title screen.', 'Launch Cuphead', 'play');
+  else if (!info.hasPlugin) state('Ready to install', legacy ? message : 'Close Cuphead before installing ' + version + '.', 'Install CupHeads', 'download');
+  else if (!info.matches) state('Update available', message, 'Update to ' + version, 'download');
+  else state('Repair needed', legacy ? message : 'Close Cuphead to restore the mod loader.', 'Repair installation', 'tools');
 }
 
-function reportGlobalError(text) {
-  const el = document.getElementById('global-error');
-  if (!el) return;
-  el.textContent = text;
-  el.style.display = text ? 'block' : 'none';
-}
-
-function updateUtilityButtons() {
-  const hasPath = !!cupheadPath;
-  disable('btn-open-folder', !hasPath);
-  disable('btn-verify', !hasPath);
-  disable('btn-done-open-folder', !hasPath);
-}
-
-function badge(id, ok, text) {
-  const el = document.getElementById(id);
-  if (!el) return;
-
-  el.className = 'status-badge ' + (ok ? 'ok' : 'nok');
-  const value = el.querySelector('.badge-val');
-  if (value)
-    value.textContent = text;
-}
-
-function updateInstallPlan(state) {
-  if (!state) {
-    setText('install-plan-note', '');
-    return;
+function controls(locked) {
+  busy = locked;
+  for (const id of ['primary','browse','options','verify','preview','appearance','notes']) $(id).disabled = locked;
+  $('verify').disabled = locked || !selection?.state.valid;
+  $('notes').hidden = locked && document.body.dataset.skin === 'arcade';
+  document.querySelector('main').classList.toggle('busy', locked);
+  if (!locked) {
+    installing = false;
+    $('bar').hidden = true;
+    $('percent').hidden = true;
   }
-
-  const sentences = [];
-  if (state.hasBepInExCore && state.hasDoorstop)
-    sentences.push('BepInEx is already healthy, so only the mod files will be refreshed.');
-  else
-    sentences.push('BepInEx will be repaired automatically from the installer bundle before the mod is copied.');
-
-  sentences.push('CupHeads mod files are refreshed every time you press Install, even if the DLL is already there.');
-
-  if (state.hasLegacyFiles)
-    sentences.push('Legacy LiteNetLib leftovers from older builds will be removed automatically.');
-  else
-    sentences.push('A final verification pass runs before the installer finishes.');
-
-  setText('install-plan-note', sentences.join(' '));
 }
 
-function updateInstallSummary(state) {
-  if (!state) {
-    setText('install-summary-body', '');
-    return;
-  }
-
-  const parts = [];
-  parts.push(skipBepInExRepair
-    ? 'BepInEx will be kept as-is unless the verify pass finds damage.'
-    : 'BepInEx needs repair, so the installer will use its bundled repair package and only fall back to GitHub if that bundle is missing.');
-  parts.push('Bundled CupHeads files will be overwritten with the latest installer copy.');
-
-  if (state.hasLegacyFiles)
-    parts.push('Old network leftovers like LiteNetLib.dll will be cleaned out.');
-
-  setText('install-summary-body', parts.join(' '));
+function progress(number, message) {
+  if (!installing) return;
+  $('bar').hidden = $('percent').hidden = false;
+  $('bar').value = number;
+  $('percent').textContent = number + '%';
+  $('detail').textContent = message;
+  if (number === 15 && !selection.state.hasLoader) lamp('loader', 'Checking', 'action');
+  if (number > 15) lamp('plugin', number < 92 ? 'Installing' : 'Verifying', 'action');
 }
 
-async function applyPath(dir) {
-  setDetect('found');
-  setText('detect-path', dir);
-
-  const state = await installer.checkInstallState(dir);
-  installState = state;
-
-  if (!state.valid) {
-    cupheadPath = null;
-    installState = null;
-    skipBepInExRepair = false;
-    setDetect('notfound');
-    updateUtilityButtons();
-    disable('btn-d-next', true);
-    updateInstallPlan(null);
-    updateInstallSummary(null);
-    return;
-  }
-
-  cupheadPath = dir;
-  skipBepInExRepair = !!state.hasBepInExCore && !!state.hasDoorstop;
-
-  badge(
-    'badge-bep',
-    skipBepInExRepair,
-    skipBepInExRepair
-      ? 'Healthy'
-      : (state.hasBepInEx ? 'Needs repair' : 'Will install')
-  );
-
-  badge(
-    'badge-plug',
-    !!state.hasPlugin,
-    state.hasPlugin
-      ? 'Installed - will refresh'
-      : (state.installedPluginFiles && state.installedPluginFiles.length > 0
-        ? 'Needs repair'
-        : 'Will install')
-  );
-
-  updateInstallPlan(state);
-  updateInstallSummary(state);
-
-  if (state.hasLegacyFiles) {
-    setToolNote(
-      'warn',
-      'Legacy LiteNetLib.dll was found from an older build. Install will remove it automatically.'
-    );
-  } else if (state.hasPlugin) {
-    setToolNote(
-      'ok',
-      'Install works like a repair/update pass: the bundled mod files are refreshed every time.'
-    );
-  } else {
-    setToolNote(
-      '',
-      'Install will copy the latest bundled files, repair missing prerequisites, and verify everything when it finishes.'
-    );
-  }
-
-  updateUtilityButtons();
-  disable('btn-d-next', false);
-}
-
-async function onEnterDetect() {
-  cupheadPath = null;
-  installState = null;
-  skipBepInExRepair = false;
-
-  setDetect('scanning');
-  setToolNote('', '');
-  updateUtilityButtons();
-  disable('btn-d-next', true);
-  updateInstallPlan(null);
-  updateInstallSummary(null);
-
+async function run(operation) {
+  if (busy) return;
+  const previous = document.activeElement;
+  controls(true);
   try {
-    const result = await installer.detectCuphead();
-    if (result && result.path)
-      await applyPath(result.path);
-    else
-      setDetect('notfound');
-  } catch (err) {
-    console.error('[detect]', err);
-    setDetect('notfound');
+    await operation();
+  } catch (error) {
+    const message = error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    if (installing && selection?.dir) {
+      try { describe({ dir: selection.dir, state: await api.verify(selection.dir) }); }
+      catch { describe(null); }
+    } else describe(selection);
+    panel(installing ? 'Installation interrupted' : 'Could not continue', message);
+    if (installing && selection?.state.valid) option('Try again', () => run(install));
+    option('Close', () => {});
+  } finally {
+    controls(false);
+    if (!dialog.open && previous instanceof HTMLButtonElement && document.activeElement === document.body)
+      previous.focus({preventScroll:true});
   }
 }
 
-function resetItem(id) {
-  const el = document.getElementById(id);
-  if (!el) return;
-
-  el.className = 'install-item';
-  const status = document.getElementById(id + '-status');
-  if (status)
-    status.textContent = 'Waiting';
-
-  const ring = document.getElementById(id + '-ring');
-  if (ring) {
-    ring.classList.remove('done');
-    ring.innerHTML =
-      '<svg viewBox="0 0 32 32" fill="none">' +
-      '<circle cx="16" cy="16" r="14" stroke="currentColor" stroke-width="1.5"/>' +
-      '</svg>';
-  }
+async function browse() {
+  const result = await api.browse();
+  if (result) describe(result);
 }
 
-function setItem(id, state, statusText) {
-  const el = document.getElementById(id);
-  if (!el) return;
-
-  el.className = 'install-item ' + state;
-  const status = document.getElementById(id + '-status');
-  if (status && statusText)
-    status.textContent = statusText;
+async function install() {
+  const { dir, state: info } = selection;
+  installing = true;
+  const title = info.ready ? 'Reinstalling' : !info.hasPlugin ? 'Installing' : !info.matches ? 'Updating' : 'Repairing';
+  state(title, 'Checking the game…', title + '…', 'refresh');
+  progress(0, 'Checking that Cuphead is closed…');
+  const result = await api.install(dir);
+  if (!result.ready) throw new Error('The files could not be verified. Check the installation before launching.');
+  describe({ dir, state: result });
 }
 
-function setGlyphCheck(ringId) {
-  const el = document.getElementById(ringId);
-  if (!el) return;
+$('options').onclick = () => {
+  panel('Settings', selection?.dir || 'No game folder selected.');
+  option('Appearance…', () => $('appearance').click());
+  option('Change game folder…', () => run(browse));
+  option('Open folder in Explorer', () => run(() => api.open(selection.dir)), !selection?.state.valid);
+  option('Open Steam', () => run(() => api.steam()));
+  if (selection?.state.ready) option('Reinstall CupHeads', () => run(install));
+};
+$('verify').onclick = () => run(async () => {
+  state('Checking files', 'Comparing your installation with ' + version + '…', 'Checking…', 'refresh');
+  describe({ dir: selection.dir, state: await api.verify(selection.dir) });
+  feedback('File check complete.');
+});
+$('browse').onclick = () => run(browse);
+$('primary').onclick = () => run(async () => {
+  if (!selection?.state.valid) return browse();
+  if (!selection.state.ready) return install();
+  await api.launch(selection.dir);
+  if (!api.preview) feedback('Launch requested through Steam.');
+});
 
-  el.classList.add('done');
-  el.innerHTML =
-    '<svg viewBox="0 0 32 32" fill="none">' +
-    '<circle cx="16" cy="16" r="14" fill="var(--green-soft)" stroke="currentColor" stroke-width="1.5"/>' +
-    '<path d="M10 16l4 4 8-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-    '</svg>';
-}
-
-function onEnterInstall() {
-  resetItem('ii-bep');
-  resetItem('ii-plug');
-  resetItem('ii-clean');
-  resetItem('ii-verify');
-  set('error-box', false);
-  set('install-error-actions', false);
-  set('ii-bep-bar', false);
-  fill('ii-bep-fill', 0);
-  reportGlobalError('');
-  updateInstallSummary(installState);
-
-  installer.startInstall({
-    cupheadDir: cupheadPath,
-    skipBepInEx: skipBepInExRepair,
+function start(backend) {
+  api = backend;
+  api.onProgress(progress);
+  busy = false;
+  run(async () => {
+    version = 'v' + await api.version();
+    describe(await api.detect());
   });
 }
 
-function handleInstallStep(step, status, progress, arch, message) {
-  if (step === 'bepinex') {
-    if (status === 'downloading') {
-      setItem('ii-bep', 'active', message || (arch ? `Downloading ${arch}... ${progress}%` : `Downloading... ${progress}%`));
-      set('ii-bep-bar', true);
-      fill('ii-bep-fill', progress || 0);
-    } else if (status === 'extracting') {
-      setItem('ii-bep', 'active', message || 'Extracting...');
-      set('ii-bep-bar', true);
-      fill('ii-bep-fill', 100);
-    } else if (status === 'done') {
-      setItem('ii-bep', 'done', message || 'Installed');
-      set('ii-bep-bar', false);
-      setGlyphCheck('ii-bep-ring');
-    } else if (status === 'skipped') {
-      setItem('ii-bep', 'skipped', message || 'Already healthy');
-      set('ii-bep-bar', false);
-      setGlyphCheck('ii-bep-ring');
-    }
-  }
-
-  if (step === 'plugin') {
-    if (status === 'installing') {
-      setItem('ii-plug', 'active', message || 'Refreshing bundled files...');
-    } else if (status === 'done') {
-      setItem('ii-plug', 'done', message || 'Bundled files refreshed');
-      setGlyphCheck('ii-plug-ring');
-    }
-  }
-
-  if (step === 'cleanup') {
-    if (status === 'installing') {
-      setItem('ii-clean', 'active', message || 'Cleaning legacy files...');
-    } else if (status === 'done') {
-      setItem('ii-clean', 'done', message || 'Legacy cleanup complete');
-      setGlyphCheck('ii-clean-ring');
-    } else if (status === 'skipped') {
-      setItem('ii-clean', 'skipped', message || 'No cleanup needed');
-      setGlyphCheck('ii-clean-ring');
-    }
-  }
-
-  if (step === 'verify') {
-    if (status === 'installing') {
-      setItem('ii-verify', 'active', message || 'Verifying install...');
-    } else if (status === 'done') {
-      setItem('ii-verify', 'done', message || 'Verified');
-      setGlyphCheck('ii-verify-ring');
-    }
-  }
-}
-
-document.getElementById('btn-close').addEventListener('click', () => installer.windowClose());
-document.getElementById('btn-minimize').addEventListener('click', () => installer.windowMinimize());
-document.getElementById('btn-start').addEventListener('click', () => goTo(1));
-
-document.getElementById('btn-browse').addEventListener('click', async () => {
-  const dir = await installer.browseFolder();
-  if (!dir) return;
-  setDetect('scanning');
-  await applyPath(dir);
-  if (!cupheadPath)
-    setDetect('notfound');
-});
-
-document.getElementById('btn-change').addEventListener('click', async () => {
-  const dir = await installer.browseFolder();
-  if (!dir) return;
-  await applyPath(dir);
-});
-
-document.getElementById('btn-open-folder').addEventListener('click', async () => {
-  const result = await installer.openFolder(cupheadPath);
-  setToolNote(result.ok ? 'ok' : 'error', result.message);
-});
-
-document.getElementById('btn-launch-steam').addEventListener('click', async () => {
-  const result = await installer.launchSteam();
-  setToolNote(result.ok ? 'ok' : 'warn', result.message);
-});
-
-document.getElementById('btn-verify').addEventListener('click', async () => {
-  const result = await installer.verifyInstall(cupheadPath);
-  if (cupheadPath)
-    await applyPath(cupheadPath);
-
-  const noteKind = result.ok
-    ? ((result.checks && result.checks.hasLegacyFiles) ? 'warn' : 'ok')
-    : 'warn';
-  setToolNote(noteKind, result.message);
-});
-
-document.getElementById('btn-d-back').addEventListener('click', () => goTo(0, -1));
-document.getElementById('btn-d-next').addEventListener('click', () => goTo(2));
-
-installer.onInstallProgress((data) => {
-  const { type, step, status, progress, arch, message } = data;
-
-  if (type === 'step')
-    handleInstallStep(step, status, progress, arch, message);
-
-  if (type === 'done') {
-    setText(
-      'done-summary',
-      data.summary || 'CupHeads is refreshed and ready to launch through Steam.'
-    );
-    setTimeout(() => goTo(3), 700);
-  }
-
-  if (type === 'error') {
-    set('error-box', true);
-    set('install-error-actions', true);
-    setText('error-msg', data.message);
-    setItem('ii-verify', 'error', 'Install stopped');
-  }
-});
-
-// A failed install used to leave the window stuck on this page; offer a way
-// back to the folder step and an in-place retry (e.g. after closing Cuphead).
-document.getElementById('btn-i-back').addEventListener('click', () => goTo(1, -1));
-document.getElementById('btn-i-retry').addEventListener('click', async () => {
-  if (cupheadPath) {
-    const state = await installer.checkInstallState(cupheadPath);
-    installState = state;
-    skipBepInExRepair = !!state.hasBepInExCore && !!state.hasDoorstop;
-  }
-  onEnterInstall();
-});
-
-document.getElementById('btn-done').addEventListener('click', () => installer.windowClose());
-document.getElementById('btn-done-open-folder').addEventListener('click', async () => {
-  const result = await installer.openFolder(cupheadPath);
-  reportGlobalError(result.ok ? '' : result.message);
-});
-document.getElementById('btn-done-launch-steam').addEventListener('click', async () => {
-  const launch = installer.launchCuphead || installer.launchSteam;
-  const result = await launch();
-  reportGlobalError(result.ok ? '' : result.message);
-});
-
-if (installer.getAppVersion) {
-  installer.getAppVersion().then((version) => {
-    setText('app-version', 'v' + version);
-    setText('welcome-version', 'Installer v' + version);
-  }).catch((err) => {
-    console.warn('[app] Failed to fetch app version:', err);
-  });
+try {
+  const saved = localStorage.getItem('finish');
+  if (Object.hasOwn(themes, saved)) theme(saved);
+  if (localStorage.getItem('accent') === 'blue') finish(caps[1]);
+} catch { /* Storage may be disabled in a file preview. */ }
+controls(true);
+state('Finding Cuphead', 'Checking your Steam libraries…', 'Checking…', 'refresh');
+if (api) {
+  start(api);
+} else if (location.protocol === 'file:' && !navigator.userAgent.includes('Electron/')) {
+  // The standalone browser demo lives outside the packaged app.
+  const script = document.createElement('script');
+  script.src = '../../design/installer/preview.js';
+  script.onerror = () => { $('detail').textContent = 'Open CupHeads.exe to run setup.'; };
+  document.head.append(script);
+} else {
+  $('headline').textContent = 'Setup unavailable';
+  $('detail').textContent = 'Restart CupHeads.exe to reconnect to setup.';
 }

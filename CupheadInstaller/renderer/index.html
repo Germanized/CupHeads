@@ -1,473 +1,141 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CupHeads Installer</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Fraunces:ital,opsz,wght,SOFT@0,9..144,500..900,0..100;1,9..144,500..900,0..100&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:">
+  <title>CupHeads Setup</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="glass.css">
+  <script src="lens.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
-<body>
-
-<!-- ───── SVG filter + icon library ───── -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <!-- Paper-grain filter for the whole stage -->
-    <filter id="grain">
-      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="3"/>
-      <feColorMatrix values="0 0 0 0 0.08
-                             0 0 0 0 0.06
-                             0 0 0 0 0.04
-                             0 0 0 0.6 0"/>
-    </filter>
-
-    <!-- Subtle wobble for hand-inked borders -->
-    <filter id="inky" x="-5%" y="-5%" width="110%" height="110%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves="2" seed="2"/>
-      <feDisplacementMap in="SourceGraphic" scale="1.2"/>
-    </filter>
-
-    <!-- ───── Icons ───── -->
-    <symbol id="i-broadcast" viewBox="0 0 48 48" fill="none" stroke="currentColor"
-            stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M8 22c4-4 10-7 16-7s12 3 16 7"/>
-      <path d="M14 28c2.5-2.5 6-4.5 10-4.5s7.5 2 10 4.5"/>
-      <path d="M19 33.5c1.5-1.2 3-2 5-2s3.5.8 5 2"/>
-      <circle cx="24" cy="38" r="2.2" fill="currentColor" stroke="none"/>
+<body class="glass" data-skin="cupheads" data-finish="red">
+  <svg width="0" height="0" aria-hidden="true" class="icons" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="controller" viewBox="0 0 24 24">
+      <path d="M8 5.5h8c3.6 0 4.6 3.8 5.6 10.3.5 3.7-2.3 4.8-4.3 2.6L15 15.8H9l-2.3 2.6c-2 2.2-4.8 1.1-4.3-2.6C3.4 9.3 4.4 5.5 8 5.5Z"/>
+      <path d="M6 10.7h4m-2-2v4M15 11.7h.1m2.4-2.2h.1"/>
     </symbol>
-
-    <symbol id="i-signal" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M3 13c2-2 5-3.3 7-3.3s5 1.3 7 3.3"/>
-      <path d="M5.5 10.5c1.5-1.3 3-2 4.5-2s3 .7 4.5 2"/>
-      <path d="M8 8.2c.8-.5 1.4-.7 2-.7s1.2.2 2 .7"/>
-      <circle cx="10" cy="15" r="1.2" fill="currentColor" stroke="none"/>
+    <symbol id="layers" viewBox="0 0 24 24">
+      <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/>
     </symbol>
-
-    <symbol id="i-plug" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M7 3v4M13 3v4"/>
-      <rect x="5" y="7" width="10" height="5" rx="1"/>
-      <path d="M10 12v3a2 2 0 002 2"/>
+    <symbol id="players" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.6"/><path d="M2.4 20v-1.1c0-5 13.2-5 13.2 0V20M15.6 4.8a3.5 3.5 0 0 1 0 6.4m2 3.9c2.2.5 4 1.9 4 4.1v.8"/>
     </symbol>
-
-    <symbol id="i-shield" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M10 2.8l6 2v5c0 3.5-2.5 6-6 7-3.5-1-6-3.5-6-7v-5l6-2z"/>
-      <path d="M7.5 10l2 2 3.5-4"/>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="arrowdown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24">
+      <path d="M20.9 12.4a9 9 0 1 0-10 8.5c2.5.4 3-1.6 2.4-3-.7-1.8.1-3 2-3h2.2c1.9 0 3.1-.3 3.4-2.5Z"/>
+      <path d="M7 13.5h.1M8 8.6h.1m4.3-1.8h.1m3.9 2.8h.1" stroke-width="2.6"/>
     </symbol>
-
-    <symbol id="i-folder" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M3 6.5A1.5 1.5 0 014.5 5h3.2l1.8 2h6A1.5 1.5 0 0117 8.5v6A1.5 1.5 0 0115.5 16h-11A1.5 1.5 0 013 14.5v-8z"/>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 17V6q0-2 2-2h5l2 2h7q2 0 2 2v2M3 18l2-7q.3-1 1.5-1h14q2 0 1.5 2l-2 6q-.3 1.5-2 1.5H5q-2 0-2-1.5Z"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 4v5h-5m5 0a8.3 8.3 0 0 0-16 1m0 10v-5h5m-5 0a8.3 8.3 0 0 0 16-1"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24">
+      <path d="M9.7 3.1 10.2 2h3.6l.6 2.1 2.1.9 2-.9 2.5 2.5-1 2 .9 2.1 2 .6v3.4l-2 .6-.9 2 1 2-2.5 2.5-2-.9-2.1.9-.6 2.1h-3.6l-.6-2.1-2.1-.9-2 .9L3 19.3l1-2-.9-2-2-.6v-3.4l2-.6L4 8.6l-1-2L5.5 4l2 .9 2.1-.9Z" transform="translate(1.2 .35) scale(.9)"/>
+      <circle cx="12" cy="12" r="3.6"/>
     </symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 1.5 1.5 1.5h13Q20 20.5 20 19v-4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4.5c0-1 .7-1.5 1.6-.9l12 7.5a1 1 0 0 1 0 1.8l-12 7.5q-1.6 1-1.6-.9Z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="tools" viewBox="0 0 24 24"><path d="M14 4a5.8 5.8 0 0 0-3 7L3 18.3a2 2 0 0 0 2.8 2.9l7.6-7.8a6 6 0 0 0 7.4-7l-4.1 4.1-3-3L17.8 3Q16 2.8 14 4Z"/></symbol>
+  </svg>
 
-    <symbol id="i-alert" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M10 3l7.5 13H2.5L10 3z"/>
-      <path d="M10 8.5v3.5"/>
-      <circle cx="10" cy="14" r="0.8" fill="currentColor" stroke="none"/>
-    </symbol>
-
-    <symbol id="i-info" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
-      <circle cx="10" cy="10" r="7.5"/>
-      <path d="M10 9.5v4.5"/>
-      <circle cx="10" cy="6.5" r="0.8" fill="currentColor" stroke="none"/>
-    </symbol>
-
-    <symbol id="i-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M3 8h10M9 4l4 4-4 4"/>
-    </symbol>
-
-    <symbol id="i-arrow-l" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-            stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M13 8H3M7 4L3 8l4 4"/>
-    </symbol>
-
-    <symbol id="i-stamp" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M5 13l5 5 10-12"/>
-    </symbol>
-
-    <!-- Sunburst rays (used behind hero medallion) -->
-    <symbol id="sunburst" viewBox="-100 -100 200 200" fill="currentColor">
-      <!-- 24 rays, alternating long (outer) / short (inner) -->
-      <g class="sb-rays">
-        <g transform="rotate(0)">  <polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(15)"> <polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(30)"> <polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(45)"> <polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(60)"> <polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(75)"> <polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(90)"> <polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(105)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(120)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(135)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(150)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(165)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(180)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(195)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(210)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(225)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(240)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(255)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(270)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(285)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(300)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(315)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
-        <g transform="rotate(330)"><polygon points="0,-96 2.4,-55 -2.4,-55"/></g>
-        <g transform="rotate(345)"><polygon points="0,-76 1.8,-50 -1.8,-50"/></g>
+  <main aria-label="CupHeads Setup" tabindex="-1" autofocus>
+    <svg id="wave" aria-hidden="true" viewBox="0 0 804 650" preserveAspectRatio="none">
+      <defs>
+        <filter id="haze" filterUnits="userSpaceOnUse" x="60" y="-30" width="800" height="690" color-interpolation-filters="sRGB">
+          <feGaussianBlur stdDeviation="41"/>
+        </filter>
+        <filter id="bloom" filterUnits="userSpaceOnUse" x="260" y="-30" width="600" height="565" color-interpolation-filters="sRGB">
+          <feGaussianBlur stdDeviation="19"/>
+        </filter>
+        <linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0" stop-color="var(--outer)"/>
+          <stop offset=".37" stop-color="var(--flare)"/>
+          <stop offset=".69" stop-color="var(--core)"/>
+          <stop offset="1" stop-color="var(--tail)"/>
+        </linearGradient>
+      </defs>
+      <g filter="url(#haze)" fill="none">
+        <path stroke="var(--outer)" stroke-width="183" d="M300 446 C491 447 421 4 629 123 S743 378 955 216"/>
+        <path stroke="var(--tail)" stroke-width="134" d="M412 443 C604 321 410 48 631 195 S848 248 935 58"/>
       </g>
-    </symbol>
-
-    <!-- Hand-flourish used on headings -->
-    <symbol id="flourish" viewBox="0 0 100 16" fill="none" stroke="currentColor"
-            stroke-width="1.6" stroke-linecap="round">
-      <path d="M2 9 C 18 1, 32 14, 50 8 S 82 1, 98 9"/>
-    </symbol>
-
-    <!-- Small sparkles -->
-    <symbol id="spark" viewBox="0 0 12 12" fill="currentColor">
-      <path d="M6 0 L7 5 L12 6 L7 7 L6 12 L5 7 L0 6 L5 5 Z"/>
-    </symbol>
-  </defs>
-</svg>
-
-<div class="app">
-
-  <!-- Ambient background glow -->
-  <div class="glow glow-gold"></div>
-  <div class="glow glow-wine"></div>
-
-  <!-- Paper-grain overlay -->
-  <div class="grain" aria-hidden="true"></div>
-
-  <!-- ───── Titlebar ───── -->
-  <div class="titlebar">
-    <div class="titlebar-dots">
-      <button class="dot red"    id="btn-close"    title="Close"></button>
-      <button class="dot yellow" id="btn-minimize" title="Minimize"></button>
-    </div>
-    <div class="titlebar-brand">
-      <span class="brand-mark">CUPHEADS</span>
-      <span class="brand-bullet"></span>
-      <span class="brand-sub">Multiplayer · Installer</span>
-    </div>
-    <span class="titlebar-spacer"></span>
-  </div>
-
-  <!-- ───── Progress rail: four brass coins on an inked line ───── -->
-  <div class="rail">
-    <div class="rail-line">
-      <div class="rail-fill" style="--progress:0%"></div>
-    </div>
-    <div class="rail-steps">
-      <div class="rail-step active" data-v="0">
-        <div class="coin"><span class="coin-numeral">I</span></div>
-        <span class="coin-label">Welcome</span>
+      <g filter="url(#bloom)" fill="none">
+        <path fill="url(#ribbon)" d="M370 422 C531 332 412 69 584 128 S740 364 893 94 L873 241 C730 472 509 24 546 304 Q561 417 370 422Z"/>
+        <path stroke="var(--light)" stroke-width="25" d="M470 316 C521 205 470 66 654 195 Q758 282 837 188"/>
+      </g>
+    </svg>
+    <header>
+      <h1>
+        <svg class="lettering" role="img" aria-label="CupHeads" viewBox="0 0 425 106">
+          <defs>
+            <g id="type" fill-rule="evenodd" stroke-linejoin="round">
+              <path transform="translate(9 24) rotate(-6)" d="M47 24 29 27Q30 13 24 14C17 15 18 26 18 35S18 54 24 54Q30 54 29 39L47 41Q47 68 23 69Q-1 69 0 35Q0 0 24 0Q47-1 47 24Z"/>
+              <path transform="translate(61 19) rotate(-4)" d="M0 0 18 0 18 44Q18 52 23 52T28 44L28 0H46V44Q46 68 23 68T0 44Z"/>
+              <path transform="translate(113 15) rotate(-3)" d="M0 0H23Q46 0 46 22Q46 45 24 45H19V66H0ZM19 14V31H21Q28 31 28 22Q28 14 21 14Z"/>
+              <path transform="translate(165 11) rotate(-1)" d="M0 0H19V25H29V0H48V68H29V41H19V68H0Z"/>
+              <path transform="translate(219 11) rotate(1)" d="M0 0H40V15H18V26H37V40H18V52H41V67H0Z"/>
+              <path transform="translate(269 12) rotate(3)" d="M9 0H36L47 67H28L27 55H16L15 67H-3ZM18 42H26L22 13Z"/>
+              <path transform="translate(323 15) rotate(4)" d="M0 0H22Q48 0 48 33Q48 67 22 67H0ZM19 15V52H21C29 52 29 42 29 33S29 15 21 15Z"/>
+              <path transform="translate(376 18) rotate(6)" d="M44 21 27 23Q27 12 21 13Q16 13 17 19C18 26 46 28 46 47Q46 69 23 69Q-1 69-1 46L17 44Q17 56 23 55Q29 55 28 50C27 42 0 40 0 20Q0-1 22-1Q44-1 44 21Z"/>
+            </g>
+          </defs>
+          <g transform="translate(4 0) skewX(-3)">
+            <use href="#type" y="7" stroke="#100f11" stroke-width="7" fill="#100f11"/>
+            <use href="#type" y="5" stroke="currentColor" stroke-width="2.4" fill="currentColor"/>
+            <use href="#type" stroke="#161417" stroke-width="4" fill="#161417"/>
+            <use href="#type" fill="#fff2d6"/>
+          </g>
+        </svg>
+        <span class="legend">Online co-op</span>
+      </h1>
+      <button id="notes" class="link">What's new <svg><use href="#arrow"/></svg></button>
+      <button class="key" id="appearance" data-tip="Appearance" aria-label="Appearance"><svg><use href="#palette"/></svg></button>
+      <div class="controls" role="group" aria-label="Installer accent color">
+        <div class="speaker" aria-hidden="true"></div>
+        <button class="arcade red" data-tone="red" aria-pressed="true" aria-label="Red accent" data-tip="Red accent · 1"><span></span></button>
+        <button class="arcade blue" data-tone="blue" aria-pressed="false" aria-label="Blue accent" data-tip="Blue accent · 2"><span></span></button>
       </div>
-      <div class="rail-step" data-v="1">
-        <div class="coin"><span class="coin-numeral">II</span></div>
-        <span class="coin-label">Locate</span>
-      </div>
-      <div class="rail-step" data-v="2">
-        <div class="coin"><span class="coin-numeral">III</span></div>
-        <span class="coin-label">Install</span>
-      </div>
-      <div class="rail-step" data-v="3">
-        <div class="coin"><span class="coin-numeral">IV</span></div>
-        <span class="coin-label">Finish</span>
-      </div>
-    </div>
-  </div>
-
-  <!-- ───── Stage ───── -->
-  <main class="stage">
-
-    <!-- View 0 · Welcome ───── -->
-    <section class="view active" id="v0">
-      <div class="welcome">
-        <div class="welcome-left">
-          <span class="eyebrow">
-            <svg class="star"><use href="#spark"/></svg>
-            A Two-Player Adventure
-            <svg class="star"><use href="#spark"/></svg>
-          </span>
-          <h1 class="hero-title">
-            Play
-            <span class="hero-em">together<span class="hero-dot">.</span></span>
-          </h1>
-          <svg class="hero-flourish"><use href="#flourish"/></svg>
-          <p class="hero-desc">
-            Bring more players into the fight. The installer handles
-            BepInEx, refreshes the latest bundled CupHeads files, and cleans old
-            leftovers automatically — no file copying, no fuss.
-          </p>
-
-          <div class="stickers">
-            <div class="sticker s-a">
-              <svg class="icon-14"><use href="#i-signal"/></svg>
-              <span>Steam P2P</span>
-            </div>
-            <div class="sticker s-b">
-              <svg class="icon-14"><use href="#i-plug"/></svg>
-              <span>BepInEx 5.4</span>
-            </div>
-            <div class="sticker s-c">
-              <svg class="icon-14"><use href="#i-shield"/></svg>
-              <span>Auto repair</span>
-            </div>
-          </div>
-
-          <div class="cta-group">
-            <button class="btn-stamp" id="btn-start">
-              <span class="btn-stamp-face">
-                <span class="btn-stamp-text">Get Started</span>
-                <svg class="icon-14"><use href="#i-arrow"/></svg>
-              </span>
-              <span class="btn-stamp-shadow"></span>
-            </button>
-            <span class="cta-hint" id="welcome-version">Installer</span>
-          </div>
+    </header>
+    <section class="workspace" aria-labelledby="headline">
+      <div class="state">
+        <div aria-live="polite" role="status" aria-atomic="true">
+          <h2 id="headline"></h2>
+          <p id="detail"></p>
         </div>
-
-        <div class="welcome-right">
-          <div class="medallion">
-            <svg class="sb-sunburst" aria-hidden="true"><use href="#sunburst"/></svg>
-            <div class="medallion-core">
-              <svg class="icon-32"><use href="#i-broadcast"/></svg>
-            </div>
-            <svg class="spark-a"><use href="#spark"/></svg>
-            <svg class="spark-b"><use href="#spark"/></svg>
-            <svg class="spark-c"><use href="#spark"/></svg>
-          </div>
-        </div>
+        <output id="percent" hidden></output>
+        <progress aria-label="Installation progress" id="bar" max="100" hidden></progress>
       </div>
+      <ul class="display" aria-label="Installation checks">
+        <li>
+          <svg><use href="#controller"/></svg>
+          <div><strong>Cuphead</strong><button class="path" id="browse" aria-label="Change game folder"><span id="directory"></span><svg><use href="#folder"/></svg></button></div>
+          <span class="status" id="game"></span>
+        </li>
+        <li>
+          <svg><use href="#layers"/></svg>
+          <div><strong>BepInEx</strong><span id="loaderDescription">Mod loader</span></div>
+          <span class="status" id="loader"></span>
+        </li>
+        <li>
+          <svg><use href="#players"/></svg>
+          <div><strong>CupHeads</strong><span id="pluginDescription">Multiplayer mod</span></div>
+          <span class="status" id="plugin"></span>
+        </li>
+      </ul>
+      <footer>
+        <button class="key" id="verify" data-tip="Check files again" aria-label="Check files again"><svg><use href="#refresh"/></svg></button>
+        <button class="key" id="options" data-tip="Settings" aria-label="Settings"><svg><use href="#gear"/></svg></button>
+        <button id="preview" hidden class="link">Preview <svg><use href="#arrowdown"/></svg></button>
+        <button class="key primary" id="primary"><svg><use id="actionIcon" href="#download"/></svg><span id="action"></span></button>
+      </footer>
     </section>
-
-    <!-- View 1 · Detect ───── -->
-    <section class="view" id="v1">
-      <div class="page">
-        <header class="page-head">
-          <span class="page-chapter">Chapter II</span>
-          <h2 class="page-title">Locate the game</h2>
-          <svg class="page-flourish"><use href="#flourish"/></svg>
-          <p class="page-lede">Scanning your Steam libraries and preparing a repair-friendly install.</p>
-        </header>
-
-        <div class="paper-card" id="detect-card">
-          <div id="detect-scanning" class="detect-row">
-            <div class="spinner"></div>
-            <span class="detect-text">Scanning Steam libraries…</span>
-          </div>
-          <div id="detect-notfound" class="detect-row hidden">
-            <span class="row-icon warn"><svg class="icon-14"><use href="#i-alert"/></svg></span>
-            <span class="detect-text">Cuphead wasn't found — use Browse below.</span>
-          </div>
-          <div id="detect-found" class="detect-row hidden">
-            <span class="row-icon folder"><svg class="icon-14"><use href="#i-folder"/></svg></span>
-            <span class="detect-path" id="detect-path"></span>
-            <button class="inline-link" id="btn-change">Change</button>
-          </div>
-        </div>
-
-        <div class="badge-pair hidden" id="badge-row">
-          <div class="status-badge" id="badge-bep">
-            <span class="badge-pip" id="bdot-bep"></span>
-            <div class="badge-text">
-              <span class="badge-name">BepInEx</span>
-              <span class="badge-val" id="bval-bep">—</span>
-            </div>
-          </div>
-          <div class="status-badge" id="badge-plug">
-            <span class="badge-pip" id="bdot-plug"></span>
-            <div class="badge-text">
-              <span class="badge-name">CupHeads</span>
-              <span class="badge-val" id="bval-plug">—</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="install-plan hidden" id="install-plan">
-          <span class="plan-kicker">Install Plan</span>
-          <p class="plan-body" id="install-plan-note"></p>
-        </div>
-
-        <div class="utility-row">
-          <button class="btn-ghost btn-sm" id="btn-open-folder" disabled>
-            <svg class="icon-14"><use href="#i-folder"/></svg>
-            <span>Open Folder</span>
-          </button>
-          <button class="btn-ghost btn-sm" id="btn-verify" disabled>
-            <svg class="icon-14"><use href="#i-shield"/></svg>
-            <span>Verify Install</span>
-          </button>
-          <button class="btn-ghost btn-sm" id="btn-launch-steam">
-            <svg class="icon-14"><use href="#i-broadcast"/></svg>
-            <span>Launch Steam</span>
-          </button>
-        </div>
-
-        <div class="tool-note hidden" id="detect-tool-note"></div>
-
-        <div class="page-footer">
-          <button class="btn-ghost" id="btn-d-back">
-            <svg class="icon-14"><use href="#i-arrow-l"/></svg>
-            <span>Back</span>
-          </button>
-          <div class="footer-right">
-            <button class="btn-ghost btn-sm" id="btn-browse">Browse…</button>
-            <button class="btn-stamp btn-stamp-sm" id="btn-d-next" disabled>
-              <span class="btn-stamp-face">
-                <span class="btn-stamp-text">Continue</span>
-                <svg class="icon-14"><use href="#i-arrow"/></svg>
-              </span>
-              <span class="btn-stamp-shadow"></span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- View 2 · Install ───── -->
-    <section class="view" id="v2">
-      <div class="page">
-        <header class="page-head">
-          <span class="page-chapter">Chapter III</span>
-          <h2 class="page-title">Now installing</h2>
-          <svg class="page-flourish"><use href="#flourish"/></svg>
-          <p class="page-lede">Repairing or updating your CupHeads setup automatically.</p>
-        </header>
-
-        <div class="install-summary">
-          <span class="plan-kicker">Autonomous Repair Pass</span>
-          <p class="plan-body" id="install-summary-body"></p>
-        </div>
-
-        <div class="install-list">
-          <div class="install-item" id="ii-bep">
-            <div class="ii-ring" id="ii-bep-ring">
-              <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" stroke-width="1.6" fill="none"/></svg>
-            </div>
-            <div class="ii-body">
-              <span class="ii-name">BepInEx Framework</span>
-              <span class="ii-status" id="ii-bep-status">Waiting</span>
-              <div class="ii-bar hidden" id="ii-bep-bar">
-                <div class="bar-track"><div class="bar-fill" id="ii-bep-fill" style="width:0%"></div></div>
-              </div>
-            </div>
-          </div>
-
-          <div class="install-item" id="ii-plug">
-            <div class="ii-ring" id="ii-plug-ring">
-              <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" stroke-width="1.6" fill="none"/></svg>
-            </div>
-            <div class="ii-body">
-              <span class="ii-name">Bundled Mod Files</span>
-              <span class="ii-status" id="ii-plug-status">Waiting</span>
-            </div>
-          </div>
-
-          <div class="install-item" id="ii-clean">
-            <div class="ii-ring" id="ii-clean-ring">
-              <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" stroke-width="1.6" fill="none"/></svg>
-            </div>
-            <div class="ii-body">
-              <span class="ii-name">Legacy Cleanup</span>
-              <span class="ii-status" id="ii-clean-status">Waiting</span>
-            </div>
-          </div>
-
-          <div class="install-item" id="ii-verify">
-            <div class="ii-ring" id="ii-verify-ring">
-              <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" stroke-width="1.6" fill="none"/></svg>
-            </div>
-            <div class="ii-body">
-              <span class="ii-name">Final Verification</span>
-              <span class="ii-status" id="ii-verify-status">Waiting</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="error-box hidden" id="error-box">
-          <span class="error-icon"><svg class="icon-16"><use href="#i-alert"/></svg></span>
-          <span class="error-msg" id="error-msg"></span>
-        </div>
-
-        <div class="page-footer hidden" id="install-error-actions">
-          <button class="btn-ghost" id="btn-i-back">
-            <svg class="icon-14"><use href="#i-arrow-l"/></svg>
-            <span>Back</span>
-          </button>
-          <div class="footer-right">
-            <button class="btn-stamp btn-stamp-sm" id="btn-i-retry">
-              <span class="btn-stamp-face">
-                <span class="btn-stamp-text">Try Again</span>
-              </span>
-              <span class="btn-stamp-shadow"></span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- View 3 · Done ───── -->
-    <section class="view" id="v3">
-      <div class="page center">
-        <div class="seal">
-          <svg class="seal-burst" aria-hidden="true"><use href="#sunburst"/></svg>
-          <div class="seal-disc">
-            <svg class="seal-check"><use href="#i-stamp"/></svg>
-          </div>
-        </div>
-        <h2 class="done-title">All stamped &amp; sealed</h2>
-        <svg class="page-flourish"><use href="#flourish"/></svg>
-        <p class="hero-desc" id="done-summary">CupHeads is installed.<br>Launch the game through Steam to play.</p>
-        <div class="done-info">
-          <svg class="icon-14"><use href="#i-info"/></svg>
-          <span>Run this installer again any time to refresh or repair the install.</span>
-        </div>
-        <div class="done-actions">
-          <button class="btn-ghost" id="btn-done-open-folder">
-            <svg class="icon-14"><use href="#i-folder"/></svg>
-            <span>Open Folder</span>
-          </button>
-          <button class="btn-ghost" id="btn-done-launch-steam">
-            <svg class="icon-14"><use href="#i-broadcast"/></svg>
-            <span>Launch Cuphead</span>
-          </button>
-          <button class="btn-stamp" id="btn-done">
-            <span class="btn-stamp-face">
-              <span class="btn-stamp-text">Close Installer</span>
-            </span>
-            <span class="btn-stamp-shadow"></span>
-          </button>
-        </div>
-      </div>
-    </section>
-
   </main>
-
-  <!-- ───── Bottom ribbon ───── -->
-  <footer class="ribbon">
-    <span class="ribbon-left">
-      <svg class="icon-14"><use href="#i-shield"/></svg>
-      <span>Repair-friendly · Refreshes bundled files · Removes old leftovers</span>
-    </span>
-    <span class="ribbon-right" id="app-version">v1.1.1</span>
-  </footer>
-
-</div>
-
-<div id="global-error"
-     style="display:none;position:fixed;bottom:0;left:0;right:0;
-            background:#5c0000;color:#ffaaaa;font-size:11px;
-            padding:8px 14px;z-index:9999;"></div>
-
-<script src="app.js"></script>
+  <dialog aria-labelledby="title">
+    <div class="heading"><h2 id="title"></h2><button aria-label="Close" id="dismiss"><svg><use href="#close"/></svg></button></div>
+    <div id="content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
 </body>
 </html>

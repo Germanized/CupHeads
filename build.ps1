@@ -7,7 +7,7 @@
     2. Builds the mod DLL (CupheadOnline.csproj)
     3. Copies the DLL into ./dist/
     4. Stages the DLL into CupheadInstaller/assets/
-    5. Builds the Electron installer
+    5. Builds the WebView2 installer or optional Electron package
     6. Copies the portable installer into ./dist/
     7. Optionally deploys the mod into BepInEx/plugins/CupheadOnline
 
@@ -15,12 +15,13 @@
     .\build.ps1
     .\build.ps1 -Release
     .\build.ps1 -NoDeploy
-    .\build.ps1 -InstallNodeModules
+    .\build.ps1 -Electron -InstallNodeModules
 #>
 param(
     [string] $CupheadPath = $env:CUPHEAD_PATH,
     [switch] $NoDeploy,
     [switch] $Release,
+    [switch] $Electron,
     [switch] $InstallNodeModules
 )
 
@@ -34,7 +35,8 @@ $ModProject         = Join-Path $Root "CupheadOnline\CupheadOnline.csproj"
 $InstallerDir       = Join-Path $Root "CupheadInstaller"
 $InstallerAssetsDir = Join-Path $InstallerDir "assets"
 $InstallerExe       = Join-Path $InstallerDir "dist\CupHeads.exe"
-$BepInExVersion     = "5.4.23.5"
+$BepInExManifest    = Get-Content (Join-Path $InstallerAssetsDir "bepinex.json") -Raw | ConvertFrom-Json
+$BepInExVersion     = $BepInExManifest.version
 $BepInExPackages    = @(
     @{
         Arch = "x64"
@@ -73,7 +75,8 @@ function Ensure-BepInExBundle([string]$AssetsDir) {
 
     foreach ($pkg in $BepInExPackages) {
         $destination = Join-Path $AssetsDir $pkg.FileName
-        if (Test-Path $destination) {
+        $expected = $BepInExManifest.sha256.($pkg.Arch)
+        if ((Test-Path $destination) -and (Get-FileHash $destination -Algorithm SHA256).Hash -eq $expected) {
             Write-Host "  Using cached $($pkg.FileName)" -ForegroundColor Green
             continue
         }
@@ -83,6 +86,9 @@ function Ensure-BepInExBundle([string]$AssetsDir) {
             -Uri $pkg.Url `
             -Headers @{ "User-Agent" = "CupHeads-Build" } `
             -OutFile $destination
+        if ((Get-FileHash $destination -Algorithm SHA256).Hash -ne $expected) {
+            Fail "BepInEx checksum mismatch for $($pkg.FileName)"
+        }
     }
 }
 
@@ -256,7 +262,7 @@ New-Item -ItemType Directory -Force $DistDir | Out-Null
 Remove-Item (Join-Path $DistDir "LiteNetLib.dll") -Force -ErrorAction SilentlyContinue
 Copy-Item $ModDll (Join-Path $DistDir "CupheadOnline.dll") -Force
 
-Write-Step "Staging DLL for Electron installer"
+Write-Step "Staging DLL for installer"
 New-Item -ItemType Directory -Force $InstallerAssetsDir | Out-Null
 Copy-Item $ModDll (Join-Path $InstallerAssetsDir "CupheadOnline.dll") -Force
 # The installer's predist hook copies the mod DLL again; point it at the one
@@ -269,24 +275,39 @@ Optimize-StartupSplashVideo -AssetsDir $InstallerAssetsDir
 Write-Step "Bundling BepInEx repair packages"
 Ensure-BepInExBundle -AssetsDir $InstallerAssetsDir
 
-if ($InstallNodeModules -or -not (Test-Path (Join-Path $InstallerDir "node_modules"))) {
-    Write-Step "Installing Node dependencies"
+$Package = Get-Content (Join-Path $InstallerDir "package.json") -Raw | ConvertFrom-Json
+if (-not ($Electron -or $InstallNodeModules)) {
+    Write-Step "Building the Windows WebView2 installer"
+    $WindowsProject = Join-Path $InstallerDir "Windows\CupHeads.csproj"
+    $InstallerExe = Join-Path $InstallerDir "Windows\bin\$Configuration\net48\CupHeads.exe"
+    Invoke-Checked { dotnet build $WindowsProject -c $Configuration --nologo "/p:Version=$($Package.version)" } "Windows installer build failed."
+} else {
+    $NeedsInstall = $InstallNodeModules
+    foreach ($dependency in @($Package.dependencies.PSObject.Properties) + @($Package.devDependencies.PSObject.Properties)) {
+        $depPath = Join-Path $InstallerDir "node_modules\$($dependency.Name)\package.json"
+        if (-not (Test-Path $depPath) -or (Get-Content $depPath -Raw | ConvertFrom-Json).version -ne $dependency.Value) {
+            $NeedsInstall = $true
+        }
+    }
+    if ($NeedsInstall) {
+        Write-Step "Installing Node dependencies"
+        Push-Location $InstallerDir
+        try {
+            Invoke-Checked { npm.cmd ci } "npm ci failed."
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
+    Write-Step "Building Electron installer"
     Push-Location $InstallerDir
     try {
-        Invoke-Checked { npm.cmd install } "npm install failed."
+        Invoke-Checked { npm.cmd run dist } "Electron installer build failed."
     }
     finally {
         Pop-Location
     }
-}
-
-Write-Step "Building Electron installer"
-Push-Location $InstallerDir
-try {
-    Invoke-Checked { npm.cmd run dist } "Electron installer build failed."
-}
-finally {
-    Pop-Location
 }
 
 if (-not (Test-Path $InstallerExe)) {
@@ -295,6 +316,11 @@ if (-not (Test-Path $InstallerExe)) {
 
 Remove-Item (Join-Path $DistDir "Cupheads.exe") -Force -ErrorAction SilentlyContinue
 Copy-Item $InstallerExe (Join-Path $DistDir "CupHeads.exe") -Force
+
+@("CupHeads.exe", "CupheadOnline.dll") | ForEach-Object {
+    $digest = (Get-FileHash -LiteralPath (Join-Path $DistDir $_) -Algorithm SHA256).Hash
+    "{0}  {1}" -f $digest.ToLowerInvariant(), $_
+} | Set-Content -LiteralPath (Join-Path $DistDir "SHA256SUMS.txt") -Encoding Ascii
 
 if (-not $NoDeploy) {
     Write-Step "Deploying to BepInEx plugin folder"
@@ -318,7 +344,7 @@ Write-Host ""
 Write-Host "  +==============================================+" -ForegroundColor Green
 Write-Host "  | Build complete                               |" -ForegroundColor Green
 Write-Host "  |                                              |" -ForegroundColor Green
-Write-Host "  | dist\\CupheadOnline.dll  <- mod              |" -ForegroundColor Green
-Write-Host "  | dist\\CupHeads.exe      <- web installer    |" -ForegroundColor Green
+Write-Host "  | dist\CupheadOnline.dll   <- mod              |" -ForegroundColor Green
+Write-Host "  | dist\CupHeads.exe       <- portable installer |" -ForegroundColor Green
 Write-Host "  +==============================================+" -ForegroundColor Green
 Write-Host ""

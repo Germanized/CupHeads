@@ -16,6 +16,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 package-lock.json
+!CupheadInstaller/package-lock.json
+/output/playwright/
+/.playwright-cli/
 
 # IDEs
 .vscode/
