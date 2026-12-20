@@ -4,6 +4,7 @@ using CupheadOnline;
 using CupheadOnline.Net;
 using CupheadOnline.Sync;
 using UnityEngine;
+using Random = System.Random;
 
 static void Check(bool condition, string description)
 {
@@ -30,7 +31,7 @@ static T RoundTrip<T>(PacketType type, T packet) where T : struct, IPacket
 foreach (var type in new[] { PacketType.DamageEvent, PacketType.ReviveRequest, PacketType.ReviveGrant,
     PacketType.PlayerStatus, PacketType.PlayerState, PacketType.InputFrame, PacketType.SceneReady, PacketType.LevelSync,
     PacketType.EnemyState, PacketType.SceneRequest, PacketType.WeaponEvent, PacketType.StateHash,
-    PacketType.DonationResult, PacketType.StatsReport })
+    PacketType.DonationResult, PacketType.StatsReport, PacketType.BossState, PacketType.BossHit })
 {
     using var stream = new MemoryStream();
     NetProtocol.WriteHeader(new BinaryWriter(stream), type, 321);
@@ -80,7 +81,8 @@ Check(!RemoteInputDriver.WasPressedThisFrame(1, CupheadButton.Jump), "no phantom
 var host = new LevelPlayerController { id = PlayerId.PlayerOne };
 var guest = new PlanePlayerController { id = PlayerId.PlayerTwo };
 PlayerManager.Players = new AbstractPlayerController[] { host, guest };
-DamageAuthority.ApplyAuthorized(new DamageEventPacket { TargetPlayerId = 1, Damage = 1, Tick = 60 });
+DamageAuthority.ApplyAuthorized(new DamageEventPacket { TargetPlayerId = 1, Damage = 1, Tick = 60, StoneTime = -1 });
+DamageAuthority.ApplyAuthorized(new DamageEventPacket { TargetPlayerId = 1, Damage = 1, Tick = 61, StoneTime = -2 });
 DamageAuthority.ApplyAuthorized(new DamageEventPacket { TargetPlayerId = 1, Damage = 1, Tick = 59 });
 Check(guest.damageReceiver.Hits == 1, "plane hit and stale damage rejection");
 
@@ -348,9 +350,11 @@ bool BadPacket<T>(PacketType type, T packet) where T : struct, IPacket
     try { RoundTrip(type, packet); return false; }
     catch (IOException) { return true; }
 }
-Check(BadPacket(PacketType.EnemyState, new EnemyStatePacket { Hp = float.NaN })
+Check(BadPacket(PacketType.EnemyState, new EnemyStatePacket { AnimTime = float.NaN })
     && BadPacket(PacketType.StateHash, new StateHashPacket { P1X = float.PositiveInfinity }),
     "invalid enemy and recovery numbers rejected before simulation");
+var battle = new TestBattle();
+Level.Current = battle;
 var sample = new StateHashPacket { Flags = 3, Tick = 12, BossHp = 901, P1X = 1500 };
 SessionSync.Recoveries = 0;
 DesyncSentinel.OnHostSample(sample);
@@ -360,7 +364,7 @@ DesyncSentinel.OnHostSample(sample);
 Check(SessionSync.Recoveries == 0, "reordered and duplicate samples do not count as repeated divergence");
 sample.Tick = 13;
 DesyncSentinel.OnHostSample(sample);
-Check(SessionSync.Recoveries == 1 && EnemySyncManager.Corrections == 0, "position-only divergence leaves boss HP alone");
+Check(SessionSync.Recoveries == 1 && battle.properties.CurrentHealth == 900, "position-only divergence leaves boss HP alone");
 DesyncSentinel.Reset();
 sample.Tick = 14;
 sample.BossHp = 500;
@@ -368,7 +372,240 @@ DesyncSentinel.OnHostSample(sample);
 DesyncSentinel.Reset();
 sample.Tick++;
 DesyncSentinel.OnHostSample(sample);
-Check(EnemySyncManager.Corrections == 0, "retry clears old mismatch streak");
+Check(SessionSync.Recoveries == 1, "retry clears old mismatch streak");
 sample.Tick++;
 DesyncSentinel.OnHostSample(sample);
-Check(EnemySyncManager.Corrections == 1, "repeated boss divergence triggers one correction");
+Check(SessionSync.Recoveries == 2 && battle.properties.CurrentHealth == 900,
+    "boss divergence requests one ordered recovery without applying an old health sample");
+
+// Exercise the production sender, codecs, receiver registry, hit replay and
+// corrections together. Every replay below goes through the same prefix gate.
+Check(!NetProtocol.AcceptGuestPacket(PacketType.BossHit, true)
+    && !NetProtocol.AcceptGuestPacket(PacketType.BossState, true)
+    && !NetProtocol.AcceptGuestPacket(PacketType.BossHit, false), "only host can announce boss damage and phase");
+Check(BadPacket(PacketType.BossHit, new BossHitPacket { Damage = 1, NameId = 1, InstanceId = 2, Source = 6 })
+    && BadPacket(PacketType.BossState, new BossStatePacket { Total = 12, Hp = 4, Patterns = [1], PatternIndex = 1 })
+    && BadPacket(PacketType.BossState, new BossStatePacket { Total = 12, Hp = 13 })
+    && BadPacket(PacketType.BossState, new BossStatePacket { Total = 1, NextPatterns = new int[129] })
+    && BadPacket(PacketType.EnemyState, new EnemyStatePacket { AnimTime = 1.01f }),
+    "bad hit source, attack cursor, health, oversized order and clip position rejected");
+
+MultiplayerSession.IsHost = true;
+EnemySyncManager.Reset();
+Time.unscaledTime = 200;
+var hostBoss = new DamageReceiver();
+hostBoss.OnDamageTaken += battle.properties.Hit;
+hostBoss.Animator.State.normalizedTime = 0.62f;
+UnityEngine.Object.Targets = [hostBoss];
+battle.properties.State(0).Advance();
+battle.properties.State(1).patterns = [Attack.Volley, Attack.Jump];
+battle.properties.State(1).Advance();
+EnemySyncManager.Tick();
+var initial = RoundTrip(PacketType.BossState, Plugin.Net.Bosses[0]);
+var clip = RoundTrip(PacketType.EnemyState, Plugin.Net.Enemies[0]);
+Check(initial.Phase == 0 && initial.PatternIndex == 1 && initial.NextIndex == 1
+    && initial.NextPatterns.Length == 2 && battle.properties.State(0).Cursor == 1,
+    "host reads both attack lists without consuming an attack");
+Check(clip.AnimTime == 0.62f && clip.AnimHash == 11, "clip progress travels with animator state");
+var shot = new DamageDealer.DamageInfo(225, DamageDealer.Direction.Left, new Vector2(2, 10), DamageDealer.DamageSource.Super);
+hostBoss.TakeDamage(shot);
+hostBoss.TakeDamage(shot);
+Time.unscaledTime += 0.1f;
+EnemySyncManager.Tick();
+var boundary = RoundTrip(PacketType.BossState, Plugin.Net.Bosses[1]);
+var hitA = RoundTrip(PacketType.BossHit, Plugin.Net.Hits[0]);
+var hitB = RoundTrip(PacketType.BossHit, Plugin.Net.Hits[1]);
+Check(hitA.Sequence != hitB.Sequence && hitB.Sequence < boundary.Sequence
+    && boundary.Hp == 450 && boundary.Phase == 0 && hitA.StoneTime == -1f
+    && hitA.OriginY == 10 && hitA.Direction == 1 && hitA.Source == 4,
+    "two hits on one tick retain order and native hit data at the exact phase threshold");
+hostBoss.TakeDamage(shot);
+Time.unscaledTime += 0.1f;
+EnemySyncManager.Tick();
+var crossed = RoundTrip(PacketType.BossState, Plugin.Net.Bosses[2]);
+Check(crossed.Phase == 1 && crossed.Hp == 225, "host reports the actual changed phase");
+EnemySyncManager.Reset();
+MultiplayerSession.IsHost = false;
+var clientBattle = new TestBattle();
+Level.Current = clientBattle;
+var clientBoss = new DamageReceiver();
+clientBoss.gameObject.transform.Sibling = 3;
+clientBoss.OnDamageTaken += clientBattle.properties.Hit;
+UnityEngine.Object.Targets = [];
+clientBoss.TakeDamage(shot);
+Check(clientBattle.properties.CurrentHealth == 900, "guest collision cannot predict a boss kill or double damage");
+SceneLoader.CurrentlyLoading = true;
+BossCombat.Receive(initial);
+BossCombat.Receive(hitA);
+BossCombat.Receive(hitB);
+BossCombat.Receive(hitB);
+BossCombat.Receive(boundary);
+SceneLoader.CurrentlyLoading = false;
+EnemySyncManager.Tick();
+Check(clientBattle.properties.State(0).Cursor == 1 && clientBattle.properties.State(1).Cursor == 1
+    && clientBattle.properties.State(1).patterns[0] == Attack.Volley && clientBattle.properties.CurrentHealth == 900,
+    "guest installs both attack orders while late spawn blocks dependent health checkpoint");
+UnityEngine.Object.Targets = [clientBoss];
+Time.unscaledTime += 0.51f;
+EnemySyncManager.Tick();
+Check(BossCombat.Replayed == 2 && clientBattle.properties.CurrentHealth == 450 && clientBattle.properties.Phase == 0
+    && clientBattle.timeline.Taken == 450, "late target resolves across differing sibling indices, duplicate hit ignored");
+BossCombat.Receive(crossed);
+BossCombat.Receive(hitA);
+BossCombat.Receive(boundary);
+Check(clientBattle.properties.CurrentHealth == 225 && clientBattle.properties.Phase == 1
+    && clientBattle.properties.Changes == 1 && clientBattle.timeline.Taken == 675,
+    "missing hit repaired through native phase callback once, stale health and hits cannot rewind");
+var endState = crossed;
+endState.Sequence++;
+endState.Hp = 0;
+BossCombat.Receive(endState);
+BossCombat.Receive(endState);
+Check(clientBattle.properties.Knockouts == 1, "checkpoint knockout delivered once");
+
+var fresh = new TestBattle();
+Level.Current = fresh;
+EnemySyncManager.Reset();
+var scaled = initial;
+scaled.Total = scaled.Hp = 1800;
+scaled.TimelineTotal = 1800;
+BossCombat.Receive(scaled);
+Check(fresh.properties.CurrentHealth == 1800 && fresh.properties.TotalHealth == 1800 && fresh.timeline.Taken == 0
+    && EnemySyncManager.HostTimelineTotal == 1800 && EnemySyncManager.DisplayMultiplier == 2f,
+    "retry resets ordering and applies host scaling without fake damage");
+fresh.properties.CurrentHealth = 500;
+var equal = crossed;
+equal.Total = 1800;
+equal.Hp = 500;
+equal.TimelineDamage = 0;
+BossCombat.Receive(equal);
+Check(fresh.properties.Phase == 1 && fresh.properties.Changes == 1 && fresh.timeline.Taken == 0,
+    "equal HP still runs a missing native phase change");
+equal.Sequence++;
+equal.TimelineDamage = 1365;
+BossCombat.Receive(equal);
+Check(fresh.timeline.Taken == 1365 && fresh.properties.CurrentHealth == 500 && fresh.properties.Changes == 1,
+    "scripted phase progress updates the death card without another boss hit");
+var order = new BossPatterns(fresh.properties.State(1));
+int[] values = order.Read(out int previous);
+order.Align(values, previous, 1);
+order.Align(values, 0, 2);
+Check(fresh.properties.State(1).Cursor == previous && previous == 1, "one delayed attack does not skip the next selection");
+order.Align(values, 0, 2.5f);
+order.Align([9999], 0, 3);
+Check(fresh.properties.State(1).Cursor == 0 && fresh.properties.State(1).patterns.Length == 2,
+    "persistent attack drift repaired, undefined enum cannot replace the order");
+
+EnemySyncManager.Reset();
+var actor = new SeparateTarget();
+actor.OnDamageTakenEvent += Level.Current.timeline.DealDamage;
+var root = new DamageReceiver();
+root.gameObject.transform.name = "Potato";
+root.OnDamageTaken += actor.Hit;
+UnityEngine.Object.Targets = [root];
+MultiplayerSession.IsHost = true;
+EnemySyncManager.Tick();
+var targetHp = RoundTrip(PacketType.BossHit, Plugin.Net.Hits[^1]);
+Check(targetHp.Damage == 0 && targetHp.TargetHp == 100, "host finds a damage subscriber's separate health");
+MultiplayerSession.IsHost = false;
+EnemySyncManager.Reset();
+targetHp.TargetHp = 38;
+BossCombat.Receive(targetHp);
+targetHp.Sequence++;
+BossCombat.Receive(targetHp);
+Check(actor.Health == 38 && BossCombat.Replayed == 1, "target checkpoint only deals the missing hit amount");
+targetHp.Sequence++;
+targetHp.TargetHp = 0;
+BossCombat.Receive(targetHp);
+Check(actor.Health == 0 && actor.Deaths == 1, "individual target can finish through its native damage handler");
+Check(!EnemyRegistry.TryGet(123, targetHp.NameId, false, out _), "host ambiguity disables guest name fallback");
+var twin = new DamageReceiver();
+twin.gameObject.transform.name = "Potato";
+twin.gameObject.transform.Sibling = 1;
+UnityEngine.Object.Targets = [root, twin];
+EnemyRegistry.Clear();
+Check(!EnemyRegistry.TryGet(123, targetHp.NameId, true, out _), "ambiguous name fallback cannot damage a different twin");
+BossCombat.Receive(new BossHitPacket { Sequence = 90, Level = 6, InstanceId = 123, NameId = targetHp.NameId, Damage = 1 });
+Time.unscaledTime += 1;
+BossCombat.Drain();
+Check(BossCombat.Missed == 1 && actor.Deaths == 1, "unresolved target expires without blocking future checkpoints");
+
+EnemySyncManager.Reset();
+MultiplayerSession.IsHost = true;
+var departed = new SeparateTarget();
+departed.OnDamageTakenEvent += Level.Current.timeline.DealDamage;
+var stage = new DamageReceiver();
+stage.OnDamageTaken += departed.Hit;
+UnityEngine.Object.Targets = [stage];
+EnemySyncManager.Tick();
+stage.TakeDamage(shot);
+stage.gameObject.activeInHierarchy = false;
+UnityEngine.Object.Targets = [];
+Time.unscaledTime += 0.6f;
+EnemySyncManager.Tick();
+var finish = Plugin.Net.Hits[^1];
+Check(finish.Damage == 0 && finish.TargetHp == 0, "stage completion survives target despawn between scans");
+EnemySyncManager.TriggerRecoveryBurst();
+Time.unscaledTime += 0.1f;
+EnemySyncManager.Tick();
+var again = Plugin.Net.Hits[^1];
+Check(again.Sequence > finish.Sequence && again.InstanceId == finish.InstanceId && again.TargetHp == 0,
+    "recovery repeats a finished stage after the actor has disappeared");
+EnemySyncManager.Reset();
+MultiplayerSession.IsHost = false;
+var lateStage = new DamageReceiver();
+var lateActor = new SeparateTarget();
+lateActor.OnDamageTakenEvent += Level.Current.timeline.DealDamage;
+lateStage.OnDamageTaken += lateActor.Hit;
+UnityEngine.Object.Targets = [lateStage];
+BossCombat.Receive(again);
+Check(lateActor.Deaths == 1, "rejoining guest can complete an earlier stage through its own native hit");
+EnemySyncManager.Reset();
+Time.unscaledTime += 1;
+var ordinary = new DamageReceiver();
+var add = new SeparateTarget();
+ordinary.OnDamageTaken += add.Hit;
+UnityEngine.Object.Targets = [ordinary];
+BossCombat.Receive(again);
+Check(add.Health == 100, "a completion marker cannot kill a disposable add without a timeline listener");
+
+var a = new Animator();
+var animation = new EnemyStatePacket { AnimHash = 93, AnimTime = 0.55f };
+EnemyAnimation.Apply(animation, a, false);
+Time.unscaledTime += 0.22f;
+EnemyAnimation.Apply(animation, a, false);
+Check(a.Plays == 1 && a.State.normalizedTime == 0.55f, "persistent state mismatch adopts the host's playback position");
+animation.AnimTime = 0.85f;
+EnemyAnimation.Apply(animation, a, false);
+Check(a.speed > 1 && a.speed <= 1.16f && a.Plays == 1, "same clip drift corrects without replaying animation events");
+EnemyAnimation.Apply(animation, a, true);
+Check(a.speed == 1, "hit pause removes playback adjustment");
+animation.AnimTime = 0.1f;
+EnemyAnimation.Apply(animation, a, false);
+Check(a.speed < 1 && a.Plays == 1 && Math.Abs(EnemyAnimation.Drift(0.02f, 0.98f, true) - 0.04f) < 0.001f,
+    "guest lead slows down and loop wrap takes the short path");
+a.speed = 0;
+Time.unscaledTime += 1;
+EnemyAnimation.Tick();
+Check(a.speed == 0, "correction expiry respects a scripted pause");
+a.speed = 1;
+EnemyAnimation.Apply(animation, a, false);
+MultiplayerSession.End();
+Check(a.speed == 1 && BossCombat.Missed == 0, "disconnect restores animator speed and clears pending combat");
+
+int DrawAttack(int slot)
+{
+    var roll = CupheadOnline.Patches.BossRollPatch.Enter(slot);
+    try { return UnityEngine.Random.Draw(); }
+    finally { CupheadOnline.Patches.BossRollPatch.Finalizer(roll); }
+}
+UnityEngine.Random.InitState(100);
+int firstAttack = DrawAttack(1);
+int otherAttack = DrawAttack(2);
+int secondAttack = DrawAttack(1);
+Check(firstAttack != otherAttack && firstAttack != secondAttack && UnityEngine.Random.Draw() == 100,
+    "custom attack routines keep separate rolls and restore ambient randomness on yield");
+EnemySyncManager.Reset();
+UnityEngine.Random.InitState(501);
+Check(firstAttack == DrawAttack(1) && secondAttack == DrawAttack(1) && UnityEngine.Random.Draw() == 501,
+    "same scene seed replays custom attacks despite unrelated random draws");

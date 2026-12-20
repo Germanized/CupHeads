@@ -15,7 +15,7 @@ namespace CupheadOnline.Net
     /// </summary>
     public static class NetProtocol
     {
-        public const byte PROTOCOL = 6;
+        public const byte PROTOCOL = 7;
 
         // A retry can reuse the same level number and even the same player
         // objects. The host already distributes a fresh RNG seed per load.
@@ -26,6 +26,8 @@ namespace CupheadOnline.Net
                 case PacketType.PlayerState:
                 case PacketType.InputFrame:
                 case PacketType.EnemyState:
+                case PacketType.BossState:
+                case PacketType.BossHit:
                 case PacketType.WeaponEvent:
                 case PacketType.DamageEvent:
                 case PacketType.PlayerStatus:
@@ -161,6 +163,8 @@ namespace CupheadOnline.Net
         SaveMirrorChunk = 28,
         SceneRequest = 29,
         DonationResult = 30,
+        BossState = 31,
+        BossHit = 32,
     }
 
     public enum LevelSyncKind : byte
@@ -364,35 +368,139 @@ namespace CupheadOnline.Net
     public struct EnemyStatePacket : IPacket
     {
         public int InstanceId;
+        public int NameId;
+        public bool UniqueName;
         public float PosX;
         public float PosY;
-        public float Hp;
-        public byte Phase;
         public int AnimHash;
+        public float AnimTime;
         public uint Tick;
 
         public void Write(BinaryWriter w)
         {
             w.Write(InstanceId);
+            w.Write(NameId);
+            w.Write(UniqueName);
             w.Write(PosX);
             w.Write(PosY);
-            w.Write(Hp);
-            w.Write(Phase);
             w.Write(AnimHash);
+            w.Write(AnimTime);
             w.Write(Tick);
         }
 
         public void Read(BinaryReader r)
         {
             InstanceId = r.ReadInt32();
+            NameId = r.ReadInt32();
+            UniqueName = r.ReadBoolean();
             PosX = r.ReadSingle();
             PosY = r.ReadSingle();
-            Hp = r.ReadSingle();
-            if (!NetProtocol.Finite(PosX) || !NetProtocol.Finite(PosY) || !NetProtocol.Finite(Hp))
-                throw new IOException("Invalid enemy state.");
-            Phase = r.ReadByte();
             AnimHash = r.ReadInt32();
+            AnimTime = r.ReadSingle();
+            if (!NetProtocol.Finite(PosX) || !NetProtocol.Finite(PosY) || !NetProtocol.Finite(AnimTime)
+                || AnimTime < 0f || AnimTime > 1f)
+                throw new IOException("Invalid enemy state.");
             Tick = r.ReadUInt32();
+        }
+    }
+
+    // Hits and checkpoints share one reliable, ordered sequence per scene.
+    // Two projectiles can connect in the same physics tick.
+    public struct BossHitPacket : IPacket
+    {
+        public uint Sequence;
+        public int Level, InstanceId, NameId;
+        public bool UniqueName;
+        public float TargetX, TargetY;
+        public float Damage, OriginX, OriginY, StoneTime;
+        public byte Direction, Source;
+        // -1 for shared/scripted health. Zero damage with HP is a target checkpoint.
+        public float TargetHp;
+
+        public bool Valid => InstanceId != 0 && NameId != 0
+            && NetProtocol.Finite(TargetX) && NetProtocol.Finite(TargetY)
+            && NetProtocol.Finite(Damage) && Damage >= 0 && Damage <= 1000000
+            && NetProtocol.Finite(TargetHp) && (TargetHp == -1 || (TargetHp >= 0 && TargetHp <= 1000000))
+            && (Damage > 0 || TargetHp >= 0)
+            && NetProtocol.Finite(OriginX) && NetProtocol.Finite(OriginY)
+            && NetProtocol.Finite(StoneTime) && StoneTime >= -1 && StoneTime <= 60
+            && Direction <= 2 && Source <= 5;
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(Sequence); w.Write(Level); w.Write(InstanceId); w.Write(NameId);
+            w.Write(UniqueName); w.Write(TargetX); w.Write(TargetY);
+            w.Write(Damage); w.Write(OriginX); w.Write(OriginY); w.Write(StoneTime);
+            w.Write(Direction); w.Write(Source); w.Write(TargetHp);
+        }
+
+        public void Read(BinaryReader r)
+        {
+            Sequence = r.ReadUInt32(); Level = r.ReadInt32();
+            InstanceId = r.ReadInt32(); NameId = r.ReadInt32();
+            UniqueName = r.ReadBoolean(); TargetX = r.ReadSingle(); TargetY = r.ReadSingle();
+            Damage = r.ReadSingle(); OriginX = r.ReadSingle(); OriginY = r.ReadSingle();
+            StoneTime = r.ReadSingle(); Direction = r.ReadByte(); Source = r.ReadByte();
+            TargetHp = r.ReadSingle();
+            if (!Valid) throw new IOException("Invalid boss hit.");
+        }
+    }
+
+    public struct BossStatePacket : IPacket
+    {
+        public const int MaxPatterns = 128;
+        public uint Sequence;
+        public int Level, Phase, PatternIndex;
+        public float Hp, Total;
+        public float TimelineDamage, TimelineTotal;
+        public int[] Patterns;
+        public int NextIndex;
+        public int[] NextPatterns;
+
+        public void Write(BinaryWriter w)
+        {
+            w.Write(Sequence); w.Write(Level); w.Write(Hp); w.Write(Total);
+            w.Write(TimelineDamage); w.Write(TimelineTotal);
+            w.Write(Phase);
+            WriteOrder(w, Patterns, PatternIndex);
+            WriteOrder(w, NextPatterns, NextIndex);
+        }
+
+        static void WriteOrder(BinaryWriter w, int[] order, int index)
+        {
+            int count = order == null ? 0 : order.Length;
+            if (count > MaxPatterns) throw new IOException("Boss pattern list too large.");
+            w.Write((byte)count);
+            if (count > 0) w.Write(index);
+            for (int i = 0; i < count; i++) w.Write(order[i]);
+        }
+
+        public void Read(BinaryReader r)
+        {
+            Sequence = r.ReadUInt32(); Level = r.ReadInt32();
+            Hp = r.ReadSingle(); Total = r.ReadSingle();
+            TimelineDamage = r.ReadSingle(); TimelineTotal = r.ReadSingle();
+            Phase = r.ReadInt32();
+            if (!NetProtocol.Finite(Hp) || !NetProtocol.Finite(Total)
+                || !NetProtocol.Finite(TimelineDamage) || TimelineDamage < 0 || TimelineDamage > 10000000
+                || !NetProtocol.Finite(TimelineTotal) || TimelineTotal < 0 || TimelineTotal > 10000000
+                || Total <= 0 || Total > 1000000 || Hp < 0 || Hp > Total
+                || Phase < 0 || Phase > 1024)
+                throw new IOException("Invalid boss checkpoint.");
+            Patterns = ReadOrder(r, out PatternIndex);
+            NextPatterns = ReadOrder(r, out NextIndex);
+        }
+
+        static int[] ReadOrder(BinaryReader r, out int index)
+        {
+            int count = r.ReadByte();
+            index = count == 0 ? -1 : r.ReadInt32();
+            if (count == 0) return null;
+            if (count > MaxPatterns || index < 0 || index >= count)
+                throw new IOException("Invalid boss attack order.");
+            var order = new int[count];
+            for (int i = 0; i < count; i++) order[i] = r.ReadInt32();
+            return order;
         }
     }
 

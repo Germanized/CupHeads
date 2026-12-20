@@ -13,7 +13,7 @@ This repository is intended to provide the source code, build scripts, documenta
 
 ## Version compatibility
 
-Both players need CupHeads **1.7.0**, protocol **6**, and matching `Networking.LatencyFriendlyDamage` settings. The default is enabled. Update both PCs together, including any earlier 1.7.0 preview that used protocol 5.
+Both players need CupHeads **1.7.0**, protocol **7**, and matching `Networking.LatencyFriendlyDamage` settings. The default is enabled. Update both PCs together, including earlier 1.7.0 previews using protocol 5 or 6.
 
 ### Install or update
 
@@ -42,13 +42,14 @@ The palette button switches between four dark themes. Open [the renderer](Cuphea
 * Safer remote button-edge handling for jump, dash, confirm, cancel, and menu actions
 * Hybrid co-op authority where the host owns world state while each player can own damage to their own body
 * Deterministic cross-machine enemy addressing so boss and enemy state sync matches between both PCs
-* Boss health mirrored from the host through the game's own damage path, keeping phase changes in step without ever regressing a phase
+* Host-confirmed battle hits replay through the game's damage handler. Checkpoints carry HP, phase, current and upcoming attack orders, and progress on the death card. Separate targets that report damage to the timeline can catch up after a reconnect.
+* Enemy snapshots include animation playback position. Small timing corrections adjust playback speed and release it on hit pause, disconnect or timeout.
 * Host-authoritative knockout: the guest never wins (or saves) a fight the host is still playing
 * Symmetric level-start gate: whichever player loads first waits for the other, so both fights start on the same beat (fail-open timeout)
 * Shared RNG seed applied as each level loads, so bosses roll the same opening patterns on both machines
 * Shared pause: opening the pause menu in a level freezes both games, like local co-op
 * Automatic reconnect after an unexpected mid-run disconnect, with session state restored from the host's recovery bundle
-* Desync sentinel that samples boss HP and player positions, then auto-corrects and resyncs after repeated mismatches
+* The desync monitor requests a fresh checkpoint after repeated HP or position mismatches. The diagnostic report includes phase and attack indices, timeline damage and guest replay counts.
 * Plane (shmup) levels use the same host-simulated proxy sync model as run-and-gun levels
 * Ping-adaptive jitter buffering for smooth remote movement on slower connections
 * Visual-only tracer streaks for extra (3rd+) participants' shots

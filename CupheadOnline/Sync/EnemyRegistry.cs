@@ -22,35 +22,57 @@ namespace CupheadOnline.Sync
             = new Dictionary<int, DamageReceiver>(32);
         private static readonly Dictionary<int, int> _stableIdCache
             = new Dictionary<int, int>(64);
+        private static readonly Dictionary<int, int> _nameIds = new Dictionary<int, int>(64);
+        private static readonly Dictionary<int, DamageReceiver> _uniqueNames = new Dictionary<int, DamageReceiver>(32);
 
         private const float RebuildCooldown = 0.5f;
 
         private static bool _dirty = true;
         private static float _lastRebuildAt = -10f;
 
-        public static void MarkDirty() => _dirty = true;
+        internal static void IndexHost(List<DamageReceiver> receivers)
+        {
+            _uniqueNames.Clear();
+            foreach (var receiver in receivers) RegisterName(receiver);
+        }
+
+        static void RegisterName(DamageReceiver receiver)
+        {
+            int nameId = GetNameId(receiver.gameObject);
+            _uniqueNames[nameId] = _uniqueNames.ContainsKey(nameId) ? null : receiver;
+        }
+
+        internal static bool UniqueOnHost(DamageReceiver receiver)
+        {
+            DamageReceiver found;
+            return _uniqueNames.TryGetValue(GetNameId(receiver.gameObject), out found) && found == receiver;
+        }
 
         public static void Clear()
         {
             _map.Clear();
             _stableIdCache.Clear();
+            _nameIds.Clear();
+            _uniqueNames.Clear();
             _dirty = true;
             _lastRebuildAt = -10f;
         }
 
-        public static bool TryGet(int stableId, out DamageReceiver dr)
+        public static bool TryGet(int stableId, int nameId, bool uniqueOnHost, out DamageReceiver dr)
         {
-            if (_dirty && Time.unscaledTime - _lastRebuildAt >= RebuildCooldown)
+            if (Time.unscaledTime - _lastRebuildAt >= (_dirty ? RebuildCooldown : 1f))
                 Rebuild();
 
-            if (_map.TryGetValue(stableId, out dr))
-            {
-                if (dr != null)
-                    return true;
+            if (_map.TryGetValue(stableId, out dr) && dr != null
+                && dr.gameObject.activeInHierarchy && GetNameId(dr.gameObject) == nameId)
+                return true;
 
-                _map.Remove(stableId);
-            }
-
+            // A local effect can shift sibling indices. Only use the name path
+            // when it selects exactly one active receiver in this scene.
+            if (uniqueOnHost && _uniqueNames.TryGetValue(nameId, out dr) && dr != null && dr.gameObject.activeInHierarchy)
+                return true;
+            _dirty = true;
+            dr = null;
             return false;
         }
 
@@ -69,12 +91,21 @@ namespace CupheadOnline.Sync
             if (_stableIdCache.TryGetValue(instanceId, out stableId))
                 return stableId;
 
-            stableId = ComputeStableId(go);
+            stableId = ComputeStableId(go, true);
             _stableIdCache[instanceId] = stableId;
             return stableId;
         }
 
-        static int ComputeStableId(GameObject go)
+        public static int GetNameId(GameObject go)
+        {
+            int key = go.GetInstanceID();
+            int id;
+            if (!_nameIds.TryGetValue(key, out id))
+                _nameIds[key] = id = ComputeStableId(go, false);
+            return id;
+        }
+
+        static int ComputeStableId(GameObject go, bool includeIndices)
         {
             unchecked
             {
@@ -91,7 +122,7 @@ namespace CupheadOnline.Sync
                         hash *= 16777619u;
                     }
 
-                    hash ^= (uint)t.GetSiblingIndex();
+                    hash ^= includeIndices ? (uint)t.GetSiblingIndex() : 0xffffffffu;
                     hash *= 16777619u;
                     t = t.parent;
                 }
@@ -104,6 +135,7 @@ namespace CupheadOnline.Sync
         static void Rebuild()
         {
             _map.Clear();
+            _uniqueNames.Clear();
             foreach (var dr in Object.FindObjectsOfType<DamageReceiver>())
             {
                 if (dr.type != DamageReceiver.Type.Enemy)
@@ -112,8 +144,8 @@ namespace CupheadOnline.Sync
                     continue;
 
                 int stableId = GetStableId(dr.gameObject);
-                if (!_map.ContainsKey(stableId))
-                    _map[stableId] = dr;
+                _map[stableId] = _map.ContainsKey(stableId) ? null : dr;
+                RegisterName(dr);
             }
             _dirty = false;
             _lastRebuildAt = Time.unscaledTime;

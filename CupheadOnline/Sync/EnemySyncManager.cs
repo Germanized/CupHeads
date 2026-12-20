@@ -8,24 +8,12 @@ using Object = UnityEngine.Object;
 namespace CupheadOnline.Sync
 {
     /// <summary>
-    /// HOST: broadcasts enemy / boss state at 15 Hz (30 Hz while a boss fight or
-    /// recovery burst is active), from a scene scan that is refreshed twice a
-    /// second instead of every frame.
-    /// CLIENT: mirrors the host's boss HP and gently corrects enemy positions and
-    /// animation states.
-    ///
-    /// Enemies are addressed by a deterministic hierarchy hash (EnemyRegistry),
-    /// never by Unity instance IDs, which are process-local.
-    ///
-    /// Boss HP lives on the level's AbstractLevelProperties object, not on the
-    /// DamageReceiver. The guest mirrors the host's value: drops go through the
-    /// game's own DealDamage path (phase changes, results timeline and the win
-    /// trigger all fire naturally), and the guest's own not-yet-confirmed hits
-    /// are rolled back upward without ever regressing the boss phase.
+    /// Mirrors enemy movement and playback over an unreliable stream. Boss
+    /// damage, phase and attack decisions use BossCombat's ordered stream.
     /// </summary>
     public static class EnemySyncManager
     {
-        private const int LEVEL_BOSS_HP_ID = int.MinValue;
+        static EnemySyncManager() { MultiplayerSession.OnSessionEnded += Reset; }
 
         private const float PriorityInterval = 1f / 30f;
         private const float NormalInterval = 1f / 15f;
@@ -36,7 +24,8 @@ namespace CupheadOnline.Sync
         private const float PositionDeadZone = 24f;
         private const float PositionBlend = 0.2f;
         private const float PositionIgnoreBeyond = 500f;
-        private const float AnimMismatchGrace = 0.35f;
+        private static uint _snapshot;
+        private static float _nextTargetHealthAt;
 
         private static float _nextBroadcastAt;
         private static float _nextRescanAt;
@@ -44,11 +33,7 @@ namespace CupheadOnline.Sync
 
         private static readonly List<DamageReceiver> _hostReceivers = new List<DamageReceiver>(64);
         private static readonly Dictionary<int, Animator> _animators = new Dictionary<int, Animator>(64);
-        private static readonly Dictionary<Type, FieldInfo> _phaseFields =
-            new Dictionary<Type, FieldInfo>(64);
-        private static readonly Dictionary<int, EnemySnapshotState> _lastSent = new Dictionary<int, EnemySnapshotState>();
         private static readonly Dictionary<int, uint> _lastReceivedTicks = new Dictionary<int, uint>(128);
-        private static readonly Dictionary<int, AnimMismatch> _animMismatches = new Dictionary<int, AnimMismatch>(64);
         private static readonly HashSet<int> _identityWarnings = new HashSet<int>();
 
         // Reflection cache for the active level's boss properties object.
@@ -60,91 +45,82 @@ namespace CupheadOnline.Sync
         private static FieldInfo _bossStateIndex;
         private static Level _bossPropertiesLevel;
         private static float _nextBossSearchAt;
-        private static float _lastSentBossHp = float.MinValue;
+        private static FieldInfo _propertiesField;
+        private static readonly Dictionary<object, BossPatterns> _orders = new Dictionary<object, BossPatterns>();
+        private static BossStatePacket _previous;
+        internal static float HostTimelineTotal { get; private set; }
+        internal static float DisplayMultiplier
+        {
+            get
+            {
+                var level = Level.Current;
+                if (MultiplayerSession.IsClient && HostTimelineTotal > 0 && level != null
+                    && level.timeline != null && level.timeline.health > 0)
+                    return HostTimelineTotal / level.timeline.health;
+                return BossHealthScaler.IsActive ? BossHealthScaler.CurrentMultiplier : 1f;
+            }
+        }
         private static float _lastBossHpSentAt = -10f;
 
-        private struct EnemySnapshotState
+        public static void Tick()
         {
-            public byte Phase;
-            public Vector3 Position;
-        }
-
-        private struct AnimMismatch
-        {
-            public int HostHash;
-            public float Since;
-        }
-
-        // ──────────────────────────────────────────────────────────────────────
-        //  HOST side — called every frame from Plugin.Update
-        // ──────────────────────────────────────────────────────────────────────
-
-        public static void HostTick()
-        {
-            if (!MultiplayerSession.IsHost || Plugin.Net == null || !Plugin.Net.IsConnected)
+            EnemyAnimation.Tick();
+            if (Plugin.Net == null || !Plugin.Net.IsConnected || LocalDevSession.IsActive
+                || SceneLoader.CurrentlyLoading || Level.Current == null)
                 return;
-            if (Level.Current == null)
+            if (MultiplayerSession.IsClient)
+            {
+                BossCombat.Drain();
                 return;
+            }
+            if (!MultiplayerSession.IsHost || Level.Current.Ending) return;
 
             float now = Time.unscaledTime;
+            if (now < _nextBroadcastAt) return;
             if (now >= _nextRescanAt)
             {
                 _nextRescanAt = now + RescanInterval;
                 RescanHostReceivers();
             }
 
-            int enemyCount = _hostReceivers.Count;
-            bool bossPriorityMode = _recoveryBurstFrames > 0 || enemyCount <= 3;
-            if (now < _nextBroadcastAt)
-                return;
+            bool battle = Level.Current.LevelType == Level.Type.Battle;
+            bool priority = battle || _recoveryBurstFrames > 0 || _hostReceivers.Count <= 3;
+            _nextBroadcastAt = now + (priority ? PriorityInterval : NormalInterval);
+            if (_recoveryBurstFrames > 0) _recoveryBurstFrames--;
 
-            _nextBroadcastAt = now + (bossPriorityMode ? PriorityInterval : NormalInterval);
-            if (_recoveryBurstFrames > 0)
-                _recoveryBurstFrames--;
-
-            BroadcastLevelBossHp(now);
-
+            bool targets = battle && now >= _nextTargetHealthAt;
+            if (targets)
+            {
+                foreach (var receiver in _hostReceivers)
+                    if (receiver != null && receiver.gameObject.activeInHierarchy) BossCombat.TrackTarget(receiver);
+                BossCombat.PublishTargets(now, _nextTargetHealthAt == 0);
+                _nextTargetHealthAt = now + BossHpKeepAlive;
+            }
+            if (battle) BroadcastBossState(now);
+            ++_snapshot;
             for (int i = 0; i < _hostReceivers.Count; i++)
             {
                 var dr = _hostReceivers[i];
-                if (dr == null)
-                    continue;
+                if (dr == null || !dr.gameObject.activeInHierarchy) continue;
 
                 var go = dr.gameObject;
-                if (go == null || !go.activeInHierarchy)
-                    continue;
-
-                int stableId = EnemyRegistry.GetStableId(go);
-                if (stableId == LEVEL_BOSS_HP_ID)
-                    continue;
-
-                byte phase = GetEnemyPhase(dr);
-                int hash = 0;
-                var anim = GetAnimator(dr);
-                if (anim != null && anim.isActiveAndEnabled)
-                    hash = anim.GetCurrentAnimatorStateInfo(0).fullPathHash;
-
-                bool priority = bossPriorityMode || IsBossPriority(go, phase, enemyCount);
                 var position = go.transform.position;
-
                 var pkt = new EnemyStatePacket
                 {
-                    InstanceId = stableId,
-                    PosX       = position.x,
-                    PosY       = position.y,
-                    Hp         = -1f,
-                    Phase      = phase,
-                    AnimHash   = hash,
-                    Tick       = MultiplayerSession.Tick,
+                    InstanceId = EnemyRegistry.GetStableId(go),
+                    NameId = EnemyRegistry.GetNameId(go),
+                    UniqueName = EnemyRegistry.UniqueOnHost(dr),
+                    PosX = position.x, PosY = position.y, Tick = _snapshot
                 };
-
-                bool reliable = priority && ShouldSendReliableDelta(pkt);
-                Plugin.Net.SendEnemyState(ref pkt, reliable);
-                _lastSent[pkt.InstanceId] = new EnemySnapshotState
+                var anim = GetAnimator(dr);
+                if (anim != null && anim.isActiveAndEnabled && !dr.IsHitPaused
+                    && anim.layerCount > 0 && !anim.IsInTransition(0))
                 {
-                    Phase = pkt.Phase,
-                    Position = position,
-                };
+                    var state = anim.GetCurrentAnimatorStateInfo(0);
+                    pkt.AnimHash = state.fullPathHash;
+                    pkt.AnimTime = EnemyAnimation.Progress(state.normalizedTime, state.loop);
+                }
+                Plugin.Net.SendEnemyState(ref pkt);
             }
         }
 
@@ -161,6 +137,7 @@ namespace CupheadOnline.Sync
                     continue;
                 _hostReceivers.Add(dr);
             }
+            EnemyRegistry.IndexHost(_hostReceivers);
         }
 
         static Animator GetAnimator(DamageReceiver dr)
@@ -175,46 +152,69 @@ namespace CupheadOnline.Sync
             return anim;
         }
 
-        static void BroadcastLevelBossHp(float now)
+        static int Phase => _bossStateIndex == null ? 0 : (int)_bossStateIndex.GetValue(_bossProperties);
+
+        static BossPatterns Order(int phase)
         {
-            if (!TryEnsureBossProperties())
+            var states = _bossStates?.GetValue(_bossProperties) as Array;
+            if (states == null || phase < 0 || phase >= states.Length) return null;
+            var state = states.GetValue(phase);
+            if (state == null) return null;
+            BossPatterns result;
+            if (!_orders.TryGetValue(state, out result))
+                _orders[state] = result = new BossPatterns(state);
+            return result;
+        }
+
+        static void BroadcastBossState(float now)
+        {
+            if (!TryEnsureBossProperties()) return;
+            float current = (float)_bossCurrentHealth.GetValue(_bossProperties, null);
+            float total = (float)_bossTotalHealth.GetValue(_bossProperties);
+            if (!NetProtocol.Finite(current) || !NetProtocol.Finite(total) || total <= 0 || current > total)
                 return;
 
-            float current;
-            float total;
-            try
+            var pkt = new BossStatePacket
             {
-                current = (float)_bossCurrentHealth.GetValue(_bossProperties, null);
-                total = (float)_bossTotalHealth.GetValue(_bossProperties);
-            }
-            catch
-            {
-                return;
-            }
-
-            bool changed = !Mathf.Approximately(current, _lastSentBossHp);
-            if (!changed && now - _lastBossHpSentAt < BossHpKeepAlive)
-                return;
-
-            var pkt = new EnemyStatePacket
-            {
-                InstanceId = LEVEL_BOSS_HP_ID,
-                PosX       = 0f,
-                PosY       = 0f,
-                Hp         = current,
-                Phase      = 0,
-                AnimHash   = BitConverter.ToInt32(BitConverter.GetBytes(total), 0),
-                Tick       = MultiplayerSession.Tick,
+                Level = (int)Level.Current.CurrentLevel,
+                Hp = Mathf.Max(current, 0), Total = total, Phase = Phase,
+                PatternIndex = -1, NextIndex = -1
             };
+            var timeline = Level.Current.timeline;
+            if (timeline != null && timeline.health > 0)
+            {
+                pkt.TimelineTotal = timeline.health * DisplayMultiplier;
+                pkt.TimelineDamage = Mathf.Max(0, timeline.damage);
+            }
+            var order = Order(pkt.Phase);
+            var next = Order(pkt.Phase + 1);
+            if (order != null) pkt.Patterns = order.Read(out pkt.PatternIndex);
+            if (next != null) pkt.NextPatterns = next.Read(out pkt.NextIndex);
+            if (pkt.Phase == _previous.Phase && pkt.PatternIndex == _previous.PatternIndex
+                && pkt.TimelineDamage == _previous.TimelineDamage && pkt.TimelineTotal == _previous.TimelineTotal
+                && pkt.Patterns == _previous.Patterns && pkt.NextPatterns == _previous.NextPatterns
+                && pkt.Hp == _previous.Hp && pkt.Total == _previous.Total
+                && now - _lastBossHpSentAt < BossHpKeepAlive) return;
 
-            Plugin.Net.SendEnemyState(ref pkt, reliable: changed);
-            _lastSentBossHp = current;
+            BossCombat.Send(pkt);
+            _previous = pkt;
             _lastBossHpSentAt = now;
         }
 
-        // ──────────────────────────────────────────────────────────────────────
-        //  CLIENT side — correct enemy state
-        // ──────────────────────────────────────────────────────────────────────
+        internal static string DescribeBoss()
+        {
+            if (Level.Current == null || Level.Current.LevelType != Level.Type.Battle)
+                return "No battle";
+            float hp, total;
+            if (!TryGetBossRange(out hp, out total)) return "Scripted or loading";
+            var order = Order(Phase);
+            int cursor = -1;
+            var patterns = order?.Read(out cursor);
+            return "HP " + hp.ToString("0.##") + "/" + total.ToString("0.##")
+                + " | phase index " + Phase
+                + (patterns == null ? "" : " | attack " + patterns[cursor] + " at index " + cursor)
+                + (Level.Current.timeline == null ? "" : " | timeline damage " + Level.Current.timeline.damage.ToString("0.##"));
+        }
 
         public static void OnEnemyStateReceived(EnemyStatePacket pkt)
         {
@@ -227,18 +227,8 @@ namespace CupheadOnline.Sync
 
             _lastReceivedTicks[pkt.InstanceId] = pkt.Tick;
 
-            if (pkt.InstanceId == LEVEL_BOSS_HP_ID)
-            {
-                ApplyLevelBossHp(pkt);
-                return;
-            }
-
             DamageReceiver dr;
-            if (!EnemyRegistry.TryGet(pkt.InstanceId, out dr))
-            {
-                EnemyRegistry.MarkDirty(); // rescan on the next (cooled-down) query
-                if (!EnemyRegistry.TryGet(pkt.InstanceId, out dr)) return;
-            }
+            if (!EnemyRegistry.TryGet(pkt.InstanceId, pkt.NameId, pkt.UniqueName, out dr)) return;
 
             var go = dr.gameObject;
             if (go == null || !go.activeInHierarchy)
@@ -255,84 +245,62 @@ namespace CupheadOnline.Sync
                 // enemy across the screen.
                 if (_identityWarnings.Add(pkt.InstanceId))
                     Plugin.LogVerbose("[EnemySync] Ignored far correction for " + go.name + " (" + distance.ToString("0") + " units).");
+                return;
             }
-            else if (distance > PositionDeadZone)
+            if (distance > PositionDeadZone)
             {
                 go.transform.position = Vector3.Lerp(current, targetPos, PositionBlend);
             }
 
-            // ── Animation: adopt the host's state only once it clearly differs ─
-            ApplyAnimation(pkt, dr);
+            EnemyAnimation.Apply(pkt, GetAnimator(dr), dr.IsHitPaused);
         }
 
-        static void ApplyAnimation(EnemyStatePacket pkt, DamageReceiver dr)
+        internal static bool ApplyBossState(BossStatePacket pkt)
         {
-            if (pkt.AnimHash == 0)
-                return;
+            if (MultiplayerSession.IsHost || Level.Current.LevelType != Level.Type.Battle) return true;
+            if (!TryEnsureBossProperties()) return false;
+            int phase = Phase;
+            if (phase > pkt.Phase) return true; // never rewind a completed transition
+            var states = _bossStates?.GetValue(_bossProperties) as Array;
+            if (states != null && states.Length > 0 && pkt.Phase >= states.Length) return true;
 
-            var anim = GetAnimator(dr);
-            if (anim == null || !anim.isActiveAndEnabled)
-                return;
-
-            int localHash = anim.GetCurrentAnimatorStateInfo(0).fullPathHash;
-            if (localHash == pkt.AnimHash || anim.IsInTransition(0))
+            var timeline = Level.Current.timeline;
+            if (!AlignProperties(pkt, phase)) return false;
+            if (timeline != null && ReferenceEquals(Level.Current, _bossPropertiesLevel) && pkt.TimelineTotal > 0)
             {
-                _animMismatches.Remove(pkt.InstanceId);
-                return;
+                // This counter also includes scripted skips and separate HP pools.
+                // Do not turn a difference here into a second hit on the boss.
+                HostTimelineTotal = pkt.TimelineTotal;
+                timeline.DealDamage(pkt.TimelineDamage - timeline.damage);
             }
-
-            // Normal transitions differ for a few frames between machines;
-            // forcing them would replay animation events (extra projectiles).
-            float now = Time.unscaledTime;
-            AnimMismatch mismatch;
-            if (!_animMismatches.TryGetValue(pkt.InstanceId, out mismatch) || mismatch.HostHash != pkt.AnimHash)
-            {
-                _animMismatches[pkt.InstanceId] = new AnimMismatch { HostHash = pkt.AnimHash, Since = now };
-                return;
-            }
-
-            if (now - mismatch.Since < AnimMismatchGrace)
-                return;
-
-            _animMismatches.Remove(pkt.InstanceId);
-            if (anim.HasState(0, pkt.AnimHash))
-                anim.Play(pkt.AnimHash, 0, float.NegativeInfinity);
+            return true;
         }
 
-        static void ApplyLevelBossHp(EnemyStatePacket pkt)
+        static bool AlignProperties(BossStatePacket pkt, int phase)
         {
-            if (MultiplayerSession.IsHost)
-                return;
-            if (!TryEnsureBossProperties())
-                return;
-
-            float localCurrent;
-            float total;
-            try
+            // Seed the next phase before a native state change can select its
+            // first attack. Never write stateIndex or call NextPattern directly.
+            Order(pkt.Phase)?.Align(pkt.Patterns, pkt.PatternIndex, Time.unscaledTime);
+            Order(pkt.Phase + 1)?.Align(pkt.NextPatterns, pkt.NextIndex, Time.unscaledTime);
+            float local = (float)_bossCurrentHealth.GetValue(_bossProperties, null);
+            if (local <= 0f) return true;
+            float total = (float)_bossTotalHealth.GetValue(_bossProperties);
+            if (total != pkt.Total && total > 0f)
             {
-                localCurrent = (float)_bossCurrentHealth.GetValue(_bossProperties, null);
-                total = (float)_bossTotalHealth.GetValue(_bossProperties);
-            }
-            catch
-            {
-                return;
+                // Preserve absolute damage already counted by the native timeline.
+                local = Mathf.Max(0f, pkt.Total - (total - local));
+                _bossTotalHealth.SetValue(_bossProperties, pkt.Total);
+                _bossCurrentHealth.SetValue(_bossProperties, local, null);
             }
 
-            if (localCurrent <= 0f)
-                return;
-
-            float delta = localCurrent - pkt.Hp;
-            if (delta > 0.001f)
-            {
-                DealBossDamage(delta);
-                return;
-            }
-
-            // Our own shots landed locally before the host confirmed them:
-            // follow the host's value back up (never across a phase line).
-            float tolerance = Mathf.Max(1f, total * 0.004f);
-            if (-delta > tolerance)
+            if (local > pkt.Hp)
+                return DealBossDamage(local - pkt.Hp);
+            if (local < pkt.Hp)
                 RaiseBossHpPhaseSafe(pkt.Hp);
+            // Equal HP can still have a stale phase after scaling or loading.
+            // DealDamage(0) evaluates the game's strict health triggers.
+            if (phase < pkt.Phase && pkt.Hp > 0) return DealBossDamage(0);
+            return true;
         }
 
         /// <summary>Guest: the host's copy of the boss is dead; finish ours the native way.</summary>
@@ -468,7 +436,10 @@ namespace CupheadOnline.Sync
             }
 
             if (_bossProperties != null && ReferenceEquals(_bossPropertiesLevel, level))
-                return _bossCurrentHealth != null && _bossTotalHealth != null;
+            {
+                if (ReferenceEquals(_propertiesField.GetValue(level), _bossProperties)) return true;
+                ResetBossPropertiesCache();
+            }
 
             // Properties are assigned during the level's own startup, so a miss
             // is retried, but at most once a second (platforming levels never
@@ -503,6 +474,7 @@ namespace CupheadOnline.Sync
                     continue;
                 }
 
+                _propertiesField = field;
                 _bossProperties = value;
                 _bossCurrentHealth = currentHealth;
                 _bossTotalHealth = totalHealth;
@@ -524,7 +496,10 @@ namespace CupheadOnline.Sync
             _bossStates = null;
             _bossStateIndex = null;
             _bossPropertiesLevel = null;
-            _lastSentBossHp = float.MinValue;
+            _propertiesField = null;
+            HostTimelineTotal = 0;
+            _orders.Clear();
+            _previous = default(BossStatePacket);
             _lastBossHpSentAt = -10f;
         }
 
@@ -535,15 +510,21 @@ namespace CupheadOnline.Sync
             _recoveryBurstFrames = 0;
             _hostReceivers.Clear();
             _animators.Clear();
-            _lastSent.Clear();
+            _snapshot = 0;
+            _nextTargetHealthAt = 0;
+            EnemyAnimation.Tick(true);
+            BossCombat.Reset();
+            Patches.BossRollPatch.Reset();
+            EnemyRegistry.Clear();
             _lastReceivedTicks.Clear();
-            _animMismatches.Clear();
             _identityWarnings.Clear();
             ResetBossPropertiesCache();
         }
 
         public static void TriggerRecoveryBurst(int frames = 150)
         {
+            _nextTargetHealthAt = _nextRescanAt = 0;
+            _lastBossHpSentAt = -10f;
             _recoveryBurstFrames = Mathf.Max(_recoveryBurstFrames, frames);
         }
 
@@ -571,22 +552,6 @@ namespace CupheadOnline.Sync
             {
                 return false;
             }
-        }
-
-        /// <summary>
-        /// Moves local boss health to the host's value: downward through the
-        /// game's damage path, upward phase-safely. Used by the desync sentinel.
-        /// </summary>
-        public static void ForceLocalBossHp(float hp)
-        {
-            float current;
-            if (!TryGetLocalBossHp(out current) || current <= 0f)
-                return;
-
-            if (hp < current)
-                DealBossDamage(current - hp);
-            else if (hp > current)
-                RaiseBossHpPhaseSafe(hp);
         }
 
         // ── User-configurable sync exclusions ─────────────────────────────────
@@ -631,71 +596,6 @@ namespace CupheadOnline.Sync
             }
 
             return false;
-        }
-
-        static byte GetEnemyPhase(DamageReceiver dr)
-        {
-            var t = dr.GetType();
-            FieldInfo fi;
-            if (!_phaseFields.TryGetValue(t, out fi))
-            {
-                const BindingFlags bf = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Public;
-                foreach (var name in new[] { "phase", "currentPhase", "_phase", "Phase" })
-                {
-                    fi = t.GetField(name, bf);
-                    if (fi != null && fi.FieldType == typeof(int))
-                        break;
-                    fi = null;
-                }
-                _phaseFields[t] = fi;
-            }
-
-            if (fi == null)
-                return 0;
-
-            try { return (byte)(int)fi.GetValue(dr); }
-            catch { return 0; }
-        }
-
-        static bool ShouldSendReliableDelta(EnemyStatePacket pkt)
-        {
-            EnemySnapshotState previous;
-            if (!_lastSent.TryGetValue(pkt.InstanceId, out previous))
-                return true;
-
-            if (previous.Phase != pkt.Phase)
-                return true;
-
-            var prevPos = previous.Position;
-            float dx = prevPos.x - pkt.PosX;
-            float dy = prevPos.y - pkt.PosY;
-            return (dx * dx + dy * dy) >= 16f;
-        }
-
-        static bool IsBossPriority(GameObject go, byte phase, int enemyCount)
-        {
-            if (phase > 0)
-                return true;
-            if (enemyCount <= 3)
-                return true;
-            if (go == null)
-                return false;
-
-            string name = go.name.ToLowerInvariant();
-            return name.Contains("boss")
-                || name.Contains("baroness")
-                || name.Contains("dragon")
-                || name.Contains("robot")
-                || name.Contains("saltbaker")
-                || name.Contains("dice")
-                || name.Contains("devil")
-                || name.Contains("pirate")
-                || name.Contains("train")
-                || name.Contains("genie")
-                || name.Contains("clown")
-                || name.Contains("flower")
-                || name.Contains("blimp")
-                || name.Contains("bee");
         }
     }
 }

@@ -420,6 +420,9 @@ namespace CupheadOnline.Net
             sb.AppendLine("Is Host: " + _isHost);
             sb.AppendLine("Overlay Enabled: " + IsOverlayEnabled());
             sb.AppendLine("Latency: " + Latency + "ms");
+            sb.AppendLine("Boss: " + EnemySyncManager.DescribeBoss());
+            if (MultiplayerSession.IsClient)
+                sb.AppendLine("Boss hits replayed: " + BossCombat.Replayed + " | Missed updates: " + BossCombat.Missed);
             sb.AppendLine("Dropped Packets: " + _droppedPacketCount);
             sb.AppendLine("Lobby ID: " + (_lobbyId == CSteamID.Nil ? "(none)" : _lobbyId.m_SteamID.ToString()));
             sb.AppendLine("Peer: " + (_peerId == CSteamID.Nil ? "(none)" : FriendName(_peerId) + " [" + _peerId.m_SteamID + "]"));
@@ -1550,6 +1553,8 @@ namespace CupheadOnline.Net
         public void SendPlayerState (ref PlayerStatePacket  p) => Send(PacketType.PlayerState,  ref p, false);
         public void SendInputFrame  (ref InputFramePacket   p) => Send(PacketType.InputFrame,   ref p, false);
         public void SendEnemyState  (ref EnemyStatePacket   p, bool reliable = false) => Send(PacketType.EnemyState,   ref p, reliable);
+        public void SendBossState(ref BossStatePacket p) => Send(PacketType.BossState, ref p, true);
+        public void SendBossHit(ref BossHitPacket p) => Send(PacketType.BossHit, ref p, true);
         public void SendWeaponEvent (ref WeaponEventPacket  p) => Send(PacketType.WeaponEvent,  ref p, true);
         public void SendDamageEvent (ref DamageEventPacket  p) => Send(PacketType.DamageEvent,  ref p, true);
         public void SendPlayerStatus(ref PlayerStatusPacket p) => Send(PacketType.PlayerStatus, ref p, true);

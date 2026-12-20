@@ -47,6 +47,14 @@ Get-ChildItem $sourceDir -Recurse -Filter *.cs |
         }
     }
 
+# BossRollPatch targets the compiler-generated MoveNext for each listed routine.
+$rollSource = Join-Path $sourceDir "Patches/BossRollPatch.cs"
+foreach ($match in [regex]::Matches((Get-Content $rollSource -Raw), '"([A-Za-z0-9_]+)\.([A-Za-z0-9_]+_cr)"')) {
+    $targets[$match.Value] = [pscustomobject]@{
+        Class = $match.Groups[1].Value; Method = $match.Groups[2].Value; File = $rollSource
+    }
+}
+
 $failures = @()
 $checked = 0
 
@@ -61,6 +69,10 @@ foreach ($entry in $targets.Values | Sort-Object { $_.Class + "." + $_.Method })
     }
 
     if (-not (Test-Path $vbFile)) {
+        if ($entry.File -eq $rollSource) {
+            $failures += "Missing boss script $vbFile"
+            continue
+        }
         Write-Output ("SKIP    {0}.{1} (no decompiled file - non-game type?)" -f $entry.Class, $entry.Method)
         continue
     }
@@ -70,7 +82,10 @@ foreach ($entry in $targets.Values | Sort-Object { $_.Class + "." + $_.Method })
     $method = $entry.Method
 
     $found = $false
-    if ($method.StartsWith("get_") -or $method.StartsWith("set_")) {
+    if ($entry.File -eq $rollSource) {
+        $found = $vb -cmatch "Iterator Function\s+$method\b"
+    }
+    elseif ($method.StartsWith("get_") -or $method.StartsWith("set_")) {
         $propName = $method.Substring(4)
         $found = $vb -match "Property\s+$propName\b"
     }

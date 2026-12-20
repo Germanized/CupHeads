@@ -93,6 +93,9 @@ namespace CupheadOnline.Sync
 
         public static void Update()
         {
+            // The host sends the scaled total and remaining HP together.
+            if (MultiplayerSession.IsClient && !LocalDevSession.IsActive)
+                return;
             if (!Plugin.BossHpScalingEnabled)
             {
                 _lastPlayerCount = 1;

@@ -53,6 +53,22 @@ namespace CupheadOnline.Net
                 }
 
                 // ── Reliable events ───────────────────────────────────────────
+                case PacketType.BossState:
+                {
+                    if (!MultiplayerSession.IsClient) break;
+                    var pkt = new BossStatePacket();
+                    pkt.Read(r);
+                    BossCombat.Receive(pkt);
+                    break;
+                }
+                case PacketType.BossHit:
+                {
+                    if (!MultiplayerSession.IsClient) break;
+                    var pkt = new BossHitPacket();
+                    pkt.Read(r);
+                    BossCombat.Receive(pkt);
+                    break;
+                }
                 case PacketType.WeaponEvent:
                 {
                     var pkt = new WeaponEventPacket();

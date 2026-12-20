@@ -1,7 +1,6 @@
 using UnityEngine;
 using CupheadOnline.Net;
 using System.Collections.Generic;
-using System.Reflection;
 
 namespace CupheadOnline.Sync
 {
@@ -22,10 +21,6 @@ namespace CupheadOnline.Sync
         private static bool   _applyingAuthorizedDamage;
         private static readonly Dictionary<byte, uint> _lastAppliedTicks =
             new Dictionary<byte, uint>(2);
-        private static readonly FieldInfo _damageInfoStoneTimeField =
-            typeof(DamageDealer.DamageInfo).GetField(
-                "<stoneTime>k__BackingField",
-                BindingFlags.Instance | BindingFlags.NonPublic);
 
         static DamageAuthority()
         {
@@ -43,7 +38,10 @@ namespace CupheadOnline.Sync
             if (Level.Current == null || Level.Current.Ending || SceneLoader.CurrentlyLoading
                 || pkt.TargetPlayerId > (byte)PlayerId.PlayerTwo
                 || !NetProtocol.Finite(pkt.Damage) || !NetProtocol.Finite(pkt.StoneTime)
-                || pkt.Damage < 0f || pkt.StoneTime < 0f)
+                || pkt.Damage < 0f || pkt.Source > (byte)DamageDealer.DamageSource.Pit
+                // DamageDealer defaults to -1 for ordinary, non-petrifying hits.
+                || (pkt.StoneTime < 0f && pkt.StoneTime != -1f)
+                || (pkt.Damage == 0f && pkt.StoneTime <= 0f))
                 return;
 
             uint previousTick;
@@ -88,7 +86,7 @@ namespace CupheadOnline.Sync
                 DamageDealer.Direction.Neutral,
                 Vector2.zero,
                 (DamageDealer.DamageSource)pkt.Source);
-            SetStoneTime(info, pkt.StoneTime);
+            info.SetStoneTime(pkt.StoneTime);
 
             try
             {
@@ -135,18 +133,5 @@ namespace CupheadOnline.Sync
             _lastAppliedTicks.Clear();
         }
 
-        private static void SetStoneTime(DamageDealer.DamageInfo info, float stoneTime)
-        {
-            if (_damageInfoStoneTimeField == null)
-                return;
-
-            try
-            {
-                _damageInfoStoneTimeField.SetValue(info, stoneTime);
-            }
-            catch
-            {
-            }
-        }
     }
 }

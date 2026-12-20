@@ -24,7 +24,6 @@ namespace CupheadOnline.Patches
             DesyncSentinel.Reset();
             DamageAuthority.ResetAll();
             ParticipantReviveController.Reset();
-            EnemyRegistry.Clear();
             RemotePlayer.Reset();
             RemoteInputDriver.Reset();
             ExtraParticipantTracker.Reset();

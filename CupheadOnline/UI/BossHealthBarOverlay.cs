@@ -35,7 +35,9 @@ namespace CupheadOnline.UI
             if (timeline != null && timeline.health > 0f)
             {
                 total = timeline.health;
-                if (BossHealthScaler.IsActive)
+                if (MultiplayerSession.IsClient && EnemySyncManager.HostTimelineTotal > 0)
+                    total = EnemySyncManager.HostTimelineTotal;
+                else if (BossHealthScaler.IsActive)
                     total *= BossHealthScaler.CurrentMultiplier;
                 current = Mathf.Clamp(total - timeline.damage, 0f, total);
             }

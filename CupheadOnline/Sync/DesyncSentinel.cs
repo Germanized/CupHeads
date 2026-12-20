@@ -8,7 +8,7 @@ namespace CupheadOnline.Sync
     /// Turns "it feels off" into a measured, self-healing event. The host
     /// periodically samples rough state (boss HP, both player positions); the
     /// guest compares against its own simulation and, after two consecutive
-    /// mismatches, force-corrects boss HP and requests a recovery burst.
+    /// mismatches, requests a fresh authoritative recovery burst.
     /// </summary>
     public static class DesyncSentinel
     {
@@ -86,14 +86,13 @@ namespace CupheadOnline.Sync
             _lastSampleTick = pkt.Tick;
 
             bool mismatch = false;
-            bool bossMismatch = false;
 
             float localBossHp;
             if (pkt.HasBossHp && EnemySyncManager.TryGetLocalBossHp(out localBossHp))
             {
                 float tolerance = Mathf.Max(BOSS_HP_TOLERANCE_ABS, pkt.BossHp * BOSS_HP_TOLERANCE_PCT);
                 if (Mathf.Abs(localBossHp - pkt.BossHp) > tolerance)
-                    bossMismatch = mismatch = true;
+                    mismatch = true;
             }
 
             // Only judge the host-owned proxy (P1 on the guest); the guest's own
@@ -122,8 +121,8 @@ namespace CupheadOnline.Sync
             Plugin.Log.LogWarning("[DesyncSentinel] Repeated state mismatch - auto-correcting and requesting resync.");
             ConnectionHUD.Show("Desync detected - auto-resyncing...");
 
-            if (bossMismatch)
-                EnemySyncManager.ForceLocalBossHp(pkt.BossHp);
+            // A delayed, unreliable sample may predate a confirmed hit. Only
+            // the ordered recovery checkpoint is allowed to change boss HP.
             SessionSync.RequestRecovery();
         }
 

@@ -6,6 +6,12 @@
   <ItemGroup>
     <Compile Include="../../CupheadOnline/Net/Packets.cs" />
     <Compile Include="../../CupheadOnline/Sync/NetTick.cs" />
+    <Compile Include="../../CupheadOnline/Sync/BossCombat.cs" />
+    <Compile Include="../../CupheadOnline/Patches/BossRollPatch.cs" />
+    <Compile Include="../../CupheadOnline/Sync/BossPatterns.cs" />
+    <Compile Include="../../CupheadOnline/Sync/EnemyAnimation.cs" />
+    <Compile Include="../../CupheadOnline/Sync/EnemyRegistry.cs" />
+    <Compile Include="../../CupheadOnline/Sync/EnemySyncManager.cs" />
     <Compile Include="../../CupheadOnline/Sync/SceneInbox.cs" />
     <Compile Include="../../CupheadOnline/Sync/LevelReadyGate.cs" />
     <Compile Include="../../CupheadOnline/Sync/PauseSync.cs" />

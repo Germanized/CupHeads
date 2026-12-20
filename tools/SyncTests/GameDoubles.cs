@@ -36,6 +36,8 @@ namespace UnityEngine
         public static float Clamp(float n, float min, float max) => Math.Clamp(n, min, max);
         public static float Abs(float value) => Math.Abs(value);
         public static float Max(float a, float b) => Math.Max(a, b);
+        public static float Min(float a, float b) => Math.Min(a, b);
+        public static float Clamp01(float n) => Math.Clamp(n, 0f, 1f);
         public static int Max(int a, int b) => Math.Max(a, b);
     }
     public struct Vector2
@@ -49,18 +51,38 @@ namespace UnityEngine
         public static Vector2 operator -(Vector2 a, Vector2 b) => new(a.x-b.x, a.y-b.y);
         public static implicit operator Vector3(Vector2 p) => new() { x=p.x, y=p.y };
     }
-    public struct Vector3 { public float x, y; }
-    public class Transform { public Vector3 position; }
-    public class GameObject { public bool activeInHierarchy = true; }
+    public struct Vector3(float x, float y, float z)
+    {
+        public float x = x, y = y, z = z;
+        public static Vector3 Lerp(Vector3 a, Vector3 b, float t) =>
+            new(a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t, a.z + (b.z-a.z)*t);
+    }
+    public class Transform
+    {
+        public Vector3 position;
+        public string name = "Boss";
+        public int Sibling;
+        public int GetSiblingIndex() => Sibling;
+        public Transform parent;
+    }
+    public class GameObject
+    {
+        public bool activeInHierarchy = true;
+        public Transform transform = new();
+        public string name => transform.name;
+        public int GetInstanceID() => GetHashCode();
+    }
     public static class Object
     {
-        public static T[] FindObjectsOfType<T>() => Array.Empty<T>();
+        public static DamageReceiver[] Targets = [];
+        public static T[] FindObjectsOfType<T>() => Targets as T[] ?? Array.Empty<T>();
         public static void Destroy(GameObject obj) => obj.activeInHierarchy = false;
     }
 }
 
 namespace HarmonyLib
 {
+    public class HarmonyPatch : Attribute { }
     public static class AccessTools
     {
         public static FieldInfo Field(Type t, string name) =>
@@ -116,6 +138,13 @@ public class Level
     public static Level Current = new();
     public static bool IsTowerOfPowerMain;
     public bool Ending;
+    public Timeline timeline = new();
+    public class Timeline
+    {
+        public float damage, health = 900;
+        public float Taken => damage;
+        public void DealDamage(float amount) => damage += amount;
+    }
     public bool Started = true;
     public static bool Won;
     public enum Type { Battle }
@@ -176,15 +205,18 @@ public class PlayerDeathEffect
 }
 public class DamageDealer
 {
-    public enum Direction { Neutral }
-    public enum DamageSource { Enemy }
+    public enum Direction { Neutral, Left, Right }
+    public enum DamageSource { Neutral, Enemy, Ex, SmallPlane, Super, Pit }
     public class DamageInfo
     {
         public float damage;
         public float stoneTime { get; private set; }
         public DamageSource damageSource;
+        public Direction direction;
+        public Vector2 origin;
+        public void SetStoneTime(float value) => stoneTime = value;
         public DamageInfo(float dmg, Direction dir, Vector2 pos, DamageSource src)
-        { damage = dmg; damageSource = src; }
+        { damage = dmg; damageSource = src; direction = dir; origin = pos; stoneTime = -1; }
     }
 }
 public class PlayerDamageReceiver
@@ -198,6 +230,7 @@ namespace CupheadOnline
     public static class Plugin
     {
         public static SteamNetManager Net = new();
+        public static string EnemySyncExcludeNames = "";
         public static bool LatencyFriendlyDamage = true;
         public static bool EnableSharedPause = true, EnableLevelReadyGate = true;
         public static bool EnableDesyncSentinel = true;
@@ -226,7 +259,8 @@ namespace CupheadOnline
 namespace CupheadOnline.Sync
 {
     public static class LocalDevSession { public static bool IsActive; }
-    public static class RngSync { public static uint CurrentSeed = 111; }
+    public static class BossHealthScaler { public static bool IsActive; public static float CurrentMultiplier = 1; }
+    public static class RngSync { public static uint CurrentSeed = 111; public static bool IsSeeded = true; }
     public static class ExtraParticipantTracker
     {
         public static bool TryGetPosition(byte id, out Vector2 pos) { pos = default; return false; }
@@ -237,6 +271,13 @@ namespace CupheadOnline.Net
     public class SteamNetManager
     {
         public bool IsConnected = true;
+        public int Latency;
+        public List<BossHitPacket> Hits = new();
+        public List<BossStatePacket> Bosses = new();
+        public List<EnemyStatePacket> Enemies = new();
+        public void SendBossHit(ref BossHitPacket p) => Hits.Add(p);
+        public void SendBossState(ref BossStatePacket p) => Bosses.Add(p);
+        public void SendEnemyState(ref EnemyStatePacket p) => Enemies.Add(p);
         public readonly List<LevelSyncPacket> Outcomes = new();
         public void SendSaveMirrorChunk(ref SaveMirrorChunkPacket p) { }
         public void SendStateHash(ref StateHashPacket p) { }
@@ -272,12 +313,5 @@ namespace CupheadOnline.Sync
         public static byte TrackedSaveSlot = 1;
         public static int Recoveries;
         public static void RequestRecovery() => Recoveries++;
-    }
-    static class EnemySyncManager
-    {
-        public static bool TryForceBossDefeat() => false;
-        public static bool TryGetLocalBossHp(out float hp) { hp = 900; return true; }
-        public static int Corrections;
-        public static void ForceLocalBossHp(float hp) => Corrections++;
     }
 }

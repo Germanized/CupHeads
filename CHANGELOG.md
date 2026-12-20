@@ -2,7 +2,12 @@
 
 ## v1.7.0 - Local release candidate
 
-Protocol 6 requires both players to update, including users of the protocol 5 preview. Keep the same damage setting on both PCs.
+Protocol 7 requires both players to update, including users of the protocol 5 and 6 previews. Keep the same damage setting on both PCs.
+
+- Replay host-confirmed boss hits once per hit, including multiple projectiles in one frame. Accept the game's default non-petrifying player damage value.
+- Share actual boss phases, scaled health, attack order, animation timing and death-card progress. Repeat completion data for separate targets that feed damage to the level timeline.
+- Give seven scripted attack routines independent random streams. Keep pause, hit-stop and offline play under native control.
+- Include boss diagnostics in the network report. Keep delayed health samples from overwriting newer damage.
 
 - Preserve the completed handshake across lobby refreshes. Limit shared menu actions and slot changes to the primary guest.
 - Wait for the donor to confirm that a heart was spent. A hit that leaves the donor at one HP cancels the donation.

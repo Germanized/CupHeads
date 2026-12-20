@@ -318,6 +318,8 @@ namespace CupheadOnline
 
             // Damage authority
             PatchTracked(harmony, registeredPatchTypes, typeof(PlayerDamagePatch));
+            PatchTracked(harmony, registeredPatchTypes, typeof(BossDamagePatch));
+            PatchTracked(harmony, registeredPatchTypes, typeof(BossRollPatch));
 
             // Scene transitions
             PatchTracked(harmony, registeredPatchTypes, typeof(SceneLoaderLevelsPatch));
@@ -455,14 +457,14 @@ namespace CupheadOnline
             add("LocalDevSession", LocalDevSession.Update);
             add("InputPump", ClientInputFramePump.Update);
             add("LoadoutReplicator", LoadoutReplicator.Update);
-            add("EnemySync", EnemySyncManager.HostTick);
+            add("BossHpScaler", BossHealthScaler.Update);
+            add("EnemySync", EnemySyncManager.Tick);
             add("ExtraAvatars", ExtraRemoteAvatarManager.Update);
             add("ExtraDamageBridge", ExtraParticipantDamageBridge.Update);
             add("ExtraTracker", ExtraParticipantTracker.Update);
             add("ExtraReviveVisuals", ExtraParticipantReviveVisuals.Update);
             add("PlayerColors", PlayerColorSync.Update);
             add("Hotkeys", QoLHotkeys.Tick);
-            add("BossHpScaler", BossHealthScaler.Update);
             add("BossHealthBars", BossHealthBarOverlay.Tick);
             add("BattleAssistHud", BattleAssistHud.Tick);
             add("SessionSync", SessionSync.Update);

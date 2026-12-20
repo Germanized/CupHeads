@@ -65,7 +65,7 @@ namespace CupheadOnline.UI
                 _score.text = "Deaths " + _deaths + "    Parries " + _parries + "    Retries " + _retries;
             }
 
-            float multiplier = Plugin.BossHpScalingEnabled ? BossHealthScaler.CurrentMultiplier : 1f;
+            float multiplier = EnemySyncManager.DisplayMultiplier;
             if (multiplier != _multiplier)
             {
                 _multiplier = multiplier;

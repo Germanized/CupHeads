@@ -121,13 +121,13 @@ dialog.onclick = event => {
 };
 
 $('notes').onclick = () => {
-  panel("What's new in " + version, 'Install this build (protocol 6) on both PCs and use the same damage setting.');
+  panel("What's new in " + version, 'Install this build (protocol 7) on both PCs and use the same damage setting.');
+  paragraph('Boss fights', 'strong');
+  paragraph('The host confirms hits and shares boss phases, attack order and animation timing.');
   paragraph('Deaths and revives', 'strong');
   paragraph('Health updates follow the hit. A second parry on the same ghost waits for the first revive to finish.');
   paragraph('Retries and knockouts', 'strong');
   paragraph('A restart clears old inputs. The host confirms wins and losses.');
-  paragraph('Battle Assist', 'strong');
-  paragraph('A single boss health bar marks each phase of the fight.');
 };
 
 $('appearance').onclick = () => {
