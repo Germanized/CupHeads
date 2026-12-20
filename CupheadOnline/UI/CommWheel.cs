@@ -85,6 +85,8 @@ namespace CupheadOnline.UI
             _toastUntil = Time.unscaledTime + 30f;
         }
 
+        internal static void ClearPreviewToast() => _toastUntil = 0f;
+
         static void ShowToast(string sender, int messageId)
         {
             if (messageId < 0 || messageId >= Messages.Length)
@@ -109,6 +111,10 @@ namespace CupheadOnline.UI
 
             if (Time.unscaledTime < _toastUntil)
             {
+                // The main menu has no boss bar. Keep its Start row clear.
+                bool menu = Patches.MpMenuState.MainContainer != null &&
+                    Patches.MpMenuState.MainContainer.activeInHierarchy;
+                _toastCard.rectTransform.anchoredPosition = new Vector2(0, menu ? -32f : -170f);
                 float remaining = _toastUntil - Time.unscaledTime;
                 _toastGroup.alpha = Mathf.Clamp01(remaining / 0.35f);
             }

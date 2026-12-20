@@ -15,7 +15,117 @@ namespace CupheadOnline.Net
     /// </summary>
     public static class NetProtocol
     {
-        public const byte PROTOCOL = 4;
+        public const byte PROTOCOL = 6;
+
+        // A retry can reuse the same level number and even the same player
+        // objects. The host already distributes a fresh RNG seed per load.
+        static bool SceneScoped(PacketType type)
+        {
+            switch (type)
+            {
+                case PacketType.PlayerState:
+                case PacketType.InputFrame:
+                case PacketType.EnemyState:
+                case PacketType.WeaponEvent:
+                case PacketType.DamageEvent:
+                case PacketType.PlayerStatus:
+                case PacketType.ReviveRequest:
+                case PacketType.ReviveGrant:
+                case PacketType.DonationResult:
+                case PacketType.StatsReport:
+                case PacketType.SceneReady:
+                case PacketType.LevelSync:
+                case PacketType.SceneRequest:
+                case PacketType.StateHash:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static void WriteHeader(BinaryWriter writer, PacketType type, uint seed)
+        {
+            writer.Write((byte)type);
+            if (SceneScoped(type))
+                writer.Write(seed);
+        }
+
+        internal static bool AcceptHeader(BinaryReader reader, PacketType type, uint seed)
+        {
+            return !SceneScoped(type) || reader.ReadUInt32() == seed;
+        }
+
+        // After LoadLevel starts, old scene objects can still run for several
+        // frames. Do not stamp their movement or combat with the new seed.
+        internal static bool LiveFrame(PacketType type)
+        {
+            return type == PacketType.PlayerState || type == PacketType.InputFrame
+                || type == PacketType.EnemyState || type == PacketType.WeaponEvent
+                || type == PacketType.DamageEvent || type == PacketType.PlayerStatus
+                || type == PacketType.StateHash;
+        }
+
+        internal static bool Finite(float value)
+        {
+            return !float.IsNaN(value) && !float.IsInfinity(value);
+        }
+
+        // Extra participants may publish their own bodies. Only the primary
+        // guest drives the built-in second slot, shared menus and results.
+        internal static bool AcceptGuestPacket(PacketType type, bool primary)
+        {
+            switch (type)
+            {
+                case PacketType.PlayerState:
+                case PacketType.WeaponEvent:
+                case PacketType.PlayerStatus:
+                case PacketType.ReviveRequest:
+                case PacketType.DonationResult:
+                    return true;
+                case PacketType.DamageEvent:
+                case PacketType.InputFrame:
+                case PacketType.SceneRequest:
+                case PacketType.SceneReady:
+                case PacketType.LobbySync:
+                case PacketType.SaveProfile:
+                case PacketType.SessionSignal:
+                case PacketType.CommMessage:
+                case PacketType.StatsReport:
+                    return primary;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    internal enum HostPeerStage { Lobby, WaitingHello, WaitingReady, Connected }
+
+    internal class HostHandshake
+    {
+        public HostPeerStage Stage { get; private set; } = HostPeerStage.Lobby;
+
+        // Steam can notify us of a transport request after Hello, including
+        // when a connected peer re-establishes its transport.
+        public bool CanBegin => Stage == HostPeerStage.Lobby || Stage == HostPeerStage.WaitingHello;
+
+        public bool Transition(HostPeerStage next)
+        {
+            if (Stage == next) return false;
+            switch (next)
+            {
+                case HostPeerStage.Lobby: break; // explicit disconnect
+                case HostPeerStage.WaitingHello:
+                case HostPeerStage.WaitingReady:
+                    if (!CanBegin) return false;
+                    break;
+                case HostPeerStage.Connected:
+                    if (Stage != HostPeerStage.WaitingReady) return false;
+                    break;
+                default: return false;
+            }
+            Stage = next;
+            return true;
+        }
     }
 
     public enum PacketType : byte
@@ -50,6 +160,7 @@ namespace CupheadOnline.Net
         LevelSync = 27,
         SaveMirrorChunk = 28,
         SceneRequest = 29,
+        DonationResult = 30,
     }
 
     public enum LevelSyncKind : byte
@@ -63,6 +174,8 @@ namespace CupheadOnline.Net
         DiceRoll = 3,
         /// <summary>Host → guest: the map equip menu opened (LevelEnum = 1) or closed (0).</summary>
         EquipMenu = 4,
+        /// <summary>Host confirmed game over for this attempt.</summary>
+        Lost = 5,
     }
 
     public enum SceneRequestKind : byte
@@ -139,6 +252,8 @@ namespace CupheadOnline.Net
             PlayerId = r.ReadByte();
             PosX = r.ReadSingle();
             PosY = r.ReadSingle();
+            if (!NetProtocol.Finite(PosX) || !NetProtocol.Finite(PosY))
+                throw new IOException("Non-finite player position.");
             LookX = r.ReadSByte();
             LookY = r.ReadSByte();
             Flags = r.ReadByte();
@@ -180,6 +295,9 @@ namespace CupheadOnline.Net
         {
             AxisX = r.ReadSingle();
             AxisY = r.ReadSingle();
+            if (!NetProtocol.Finite(AxisX) || !NetProtocol.Finite(AxisY)
+                || System.Math.Abs(AxisX) > 1.01f || System.Math.Abs(AxisY) > 1.01f)
+                throw new IOException("Invalid input axes.");
             Buttons = r.ReadUInt32();
             PressCounters = r.ReadUInt64();
             Tick = r.ReadUInt32();
@@ -270,6 +388,8 @@ namespace CupheadOnline.Net
             PosX = r.ReadSingle();
             PosY = r.ReadSingle();
             Hp = r.ReadSingle();
+            if (!NetProtocol.Finite(PosX) || !NetProtocol.Finite(PosY) || !NetProtocol.Finite(Hp))
+                throw new IOException("Invalid enemy state.");
             Phase = r.ReadByte();
             AnimHash = r.ReadInt32();
             Tick = r.ReadUInt32();
@@ -483,6 +603,16 @@ namespace CupheadOnline.Net
     {
         public const int MaxChunkBytes = 12 * 1024;
 
+        public bool HasValidLayout(int maxBytes, int maxChunks)
+        {
+            if (TransferId == 0 || Slot > 2 || TotalBytes <= 0 || TotalBytes > maxBytes
+                || ChunkCount > maxChunks || ChunkIndex >= ChunkCount || Data == null)
+                return false;
+            int count = 1 + (TotalBytes - 1) / MaxChunkBytes;
+            return ChunkCount == count && Data.Length ==
+                System.Math.Min(MaxChunkBytes, TotalBytes - ChunkIndex * MaxChunkBytes);
+        }
+
         public ushort TransferId;
         public byte Slot;
         public ushort ChunkIndex;
@@ -636,19 +766,24 @@ namespace CupheadOnline.Net
     {
         public byte Signal;
         public ushort SaveRevision;
+        public uint SceneSeed;
 
         public SessionSignalKind Kind => (SessionSignalKind)Signal;
+        public bool AppliesTo(uint seed) =>
+            (Kind != SessionSignalKind.PauseOn && Kind != SessionSignalKind.PauseOff) || SceneSeed == seed;
 
         public void Write(BinaryWriter w)
         {
             w.Write(Signal);
             w.Write(SaveRevision);
+            w.Write(SceneSeed);
         }
 
         public void Read(BinaryReader r)
         {
             Signal = r.ReadByte();
             SaveRevision = r.ReadUInt16();
+            SceneSeed = r.ReadUInt32();
         }
     }
 
@@ -661,6 +796,12 @@ namespace CupheadOnline.Net
         public uint Tick;
         /// <summary>The owner's super meter, so EX / super presses resolve the same on both machines.</summary>
         public float SuperMeter;
+        public float PosX, PosY;
+        public uint Sequence;
+
+        public bool IsValid => HasLevelStats && HealthMax > 0 && Health <= HealthMax
+            && IsDead == (Health == 0) && (!CanDonate || Health > 1)
+            && NetProtocol.Finite(SuperMeter) && NetProtocol.Finite(PosX) && NetProtocol.Finite(PosY);
 
         public bool IsDead => (Flags & 1) != 0;
         public bool CanDonate => (Flags & 2) != 0;
@@ -677,6 +818,9 @@ namespace CupheadOnline.Net
             w.Write(Flags);
             w.Write(Tick);
             w.Write(SuperMeter);
+            w.Write(PosX);
+            w.Write(PosY);
+            w.Write(Sequence);
         }
 
         public void Read(BinaryReader r)
@@ -687,17 +831,25 @@ namespace CupheadOnline.Net
             Flags = r.ReadByte();
             Tick = r.ReadUInt32();
             SuperMeter = r.ReadSingle();
+            PosX = r.ReadSingle();
+            PosY = r.ReadSingle();
+            Sequence = r.ReadUInt32();
         }
     }
 
     public struct ReviveRequestPacket : IPacket
     {
+        // A donation request names the requester. A parry names the ghost.
+        public byte TargetParticipantId;
+        public bool IsParry;
         public float PosX;
         public float PosY;
         public uint Tick;
 
         public void Write(BinaryWriter w)
         {
+            w.Write(TargetParticipantId);
+            w.Write(IsParry);
             w.Write(PosX);
             w.Write(PosY);
             w.Write(Tick);
@@ -705,6 +857,8 @@ namespace CupheadOnline.Net
 
         public void Read(BinaryReader r)
         {
+            TargetParticipantId = r.ReadByte();
+            IsParry = r.ReadBoolean();
             PosX = r.ReadSingle();
             PosY = r.ReadSingle();
             Tick = r.ReadUInt32();
@@ -860,9 +1014,21 @@ namespace CupheadOnline.Net
             P1Y = r.ReadSingle();
             P2X = r.ReadSingle();
             P2Y = r.ReadSingle();
+            if (!NetProtocol.Finite(BossHp) || !NetProtocol.Finite(P1X) || !NetProtocol.Finite(P1Y)
+                || !NetProtocol.Finite(P2X) || !NetProtocol.Finite(P2Y))
+                throw new IOException("Invalid recovery sample.");
             Flags = r.ReadByte();
             Tick = r.ReadUInt32();
         }
+    }
+
+    public struct DonationResultPacket : IPacket
+    {
+        public byte Target;
+        public uint RequestTick;
+        public bool Paid;
+        public void Write(BinaryWriter w) { w.Write(Target); w.Write(RequestTick); w.Write(Paid); }
+        public void Read(BinaryReader r) { Target = r.ReadByte(); RequestTick = r.ReadUInt32(); Paid = r.ReadBoolean(); }
     }
 
     public struct ReviveGrantPacket : IPacket

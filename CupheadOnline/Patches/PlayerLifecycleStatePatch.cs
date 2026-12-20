@@ -18,14 +18,15 @@ namespace CupheadOnline.Patches
             if (!MultiplayerSession.IsAuthoritativePlayer(player.id))
                 return;
 
+            if (MultiplayerSession.IsBodyOwnedLocally(player.id))
+                ParticipantStatusTracker.CaptureLocal(player);
+
             var levelPlayer = player as LevelPlayerController;
             if (levelPlayer == null || levelPlayer.motor == null)
                 return;
 
             var pkt = PlayerMotorPatch.BuildStatePacket(levelPlayer, levelPlayer.motor);
             Plugin.Net.SendPlayerState(ref pkt);
-            if (MultiplayerSession.IsBodyOwnedLocally(player.id))
-                ParticipantStatusTracker.PushLocalStatus(player);
         }
     }
 
@@ -34,6 +35,12 @@ namespace CupheadOnline.Patches
     {
         static void Postfix(AbstractPlayerController __instance)
         {
+            if (MultiplayerSession.IsActive && __instance != null)
+            {
+                RemotePlayer.Reset(__instance.id);
+                if (MultiplayerSession.IsLocalPlayer(__instance.id))
+                    OwnPlayerReconciler.Reset();
+            }
             PlayerDeathStatePatch.TrySendImmediateState(__instance);
         }
     }

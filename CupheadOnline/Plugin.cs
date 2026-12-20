@@ -138,7 +138,7 @@ namespace CupheadOnline
             _cfgAutoOpenSteamFriends = Config.Bind("UI", "AutoOpenSteamFriendsOnJoin", false,
                 "Open the Steam Friends overlay immediately when Join Game is selected.");
             _cfgShowCreditsMenu = Config.Bind("UI", "ShowCreditsMenu", true,
-                "Show the custom Credits entry on the title screen.");
+                "Show the Credits entry and Germanized creator badge on the main menu.");
             _cfgShowPauseSessionPanel = Config.Bind("UI", "ShowPauseSessionPanel", true,
                 "Show the in-game session panel while paused, or when F8 is toggled.");
             _cfgShowBossHealthBars = Config.Bind("UI", "ShowBossHealthBars", true,
@@ -178,7 +178,7 @@ namespace CupheadOnline
             _cfgEnableCommWheel = Config.Bind("UI", "EnableCommWheel", true,
                 "Hold C then press 1-4 to send a canned message (WAIT / GO / REVIVE ME / SWELL WORK) to your partner.");
             _cfgEnableWinStatsCard = Config.Bind("UI", "EnableWinStatsCard", true,
-                "Show a shared team results card (deaths/parries/retries for both players) on the knockout screen.");
+                "Show session totals for both players on the results screen.");
             _cfgEnableGhostDrift = Config.Bind("Gameplay", "EnableGhostDrift", true,
                 "Let a knocked-out player steer their revive ghost sideways with their movement axis.");
             _cfgEnableRemoteShotTracers = Config.Bind("UI", "EnableRemoteShotTracers", true,
@@ -247,6 +247,7 @@ namespace CupheadOnline
             PatchTracked(harmony, registeredPatchTypes, typeof(StartScreenSplashGatePatch));
             PatchTracked(harmony, registeredPatchTypes, typeof(StartScreenAudioSplashGatePatch));
             PatchTracked(harmony, registeredPatchTypes, typeof(SlotSelectAwakePatch));
+            PatchTracked(harmony, registeredPatchTypes, typeof(MenuPointerAcceptPatch));
             PatchTracked(harmony, registeredPatchTypes, typeof(SlotSelectUpdatePatch));
 
             // Player lifecycle
@@ -328,6 +329,7 @@ namespace CupheadOnline
 
             // Level lifecycle: shared knockout and shared pause
             PatchTracked(harmony, registeredPatchTypes, typeof(LevelWinGatePatch));
+            PatchTracked(harmony, registeredPatchTypes, typeof(LevelLossGatePatch));
             PatchTracked(harmony, registeredPatchTypes, typeof(PauseGuiPauseGameplayPatch));
             PatchTracked(harmony, registeredPatchTypes, typeof(PauseGuiUnpauseGameplayPatch));
 
@@ -447,6 +449,7 @@ namespace CupheadOnline
             Action<string, Action> add = (name, run) => ticks.Add(new TickEntry { Name = name, Run = run });
 
             add("MainThreadQueue", MainThreadQueue.Drain);
+            add("SceneInbox", SceneInbox.Update);
             add("SteamNet", () => { if (Net != null) Net.Poll(); });
             add("SessionState", MultiplayerSession.EnsureCupheadMultiplayerState);
             add("LocalDevSession", LocalDevSession.Update);
@@ -525,7 +528,8 @@ namespace CupheadOnline
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             LevelReadyGate.OnSceneChanged();
-            PauseSync.OnSceneChanged();
+            // PauseSync was cleared at load start. Keep this scene's PauseOn
+            // if it arrived while the native loader was still running.
             WinStatsCard.OnSceneLoaded(scene.name);
         }
 
@@ -620,6 +624,6 @@ namespace CupheadOnline
     {
         public const string GUID    = "com.cupheadonline.mod";
         public const string NAME    = "CupHeads";
-        public const string VERSION = "1.6.2";
+        public const string VERSION = "1.7.0";
     }
 }

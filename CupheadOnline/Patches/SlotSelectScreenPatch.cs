@@ -42,6 +42,8 @@ namespace CupheadOnline.Patches
         internal static GameObject       MpContainer;
         internal static CanvasGroup      MpCanvasGroup;
         internal static LobbyView        View;
+        internal static MenuPointer      Pointer;
+        internal static RectTransform    CreditsBack;
         internal static Text             MainFooterText;
         internal static SlotSelectScreen ScreenInstance;
 
@@ -88,6 +90,8 @@ namespace CupheadOnline.Patches
             MpContainer    = null;
             MpCanvasGroup  = null;
             View           = null;
+            Pointer        = null;
+            CreditsBack    = null;
             MainFooterText = null;
             ScreenInstance = null;
             StatusBase     = "";
@@ -237,82 +241,23 @@ namespace CupheadOnline.Patches
             CreditsState.CreditsContainer   = credRoot;
             CreditsState.CreditsCanvasGroup = credCg;
 
-            // Credits are positioned explicitly instead of using a layout group.
-            // Unity 2017 occasionally mangles multiline menu text when it is
-            // nested under dynamic layout components, so we keep each line fixed.
-            var titleGO = BuildText(credRoot, "CreditsTitle",
-                new Vector2(0f, 176f), new Vector2(880f, 54f),
-                sample.font, sample.fontSize + 4,
-                MpMenuState.SelColor(__instance));
-            var titleT  = titleGO.GetComponent<Text>();
-            if (titleT != null)
+            var card = NativeUiKit.MakeCard(credRoot, "Credits", new Vector2(0f, 8f),
+                new Vector2(780f, 600f), true, "Credits").gameObject;
+            Text Line(string text, float y, int size, FontRole role, Color color)
             {
-                titleT.text     = "CREDITS";
-                titleT.fontSize = sample.fontSize + 4;
-                titleT.color    = MpMenuState.SelColor(__instance);
-                titleT.horizontalOverflow = HorizontalWrapMode.Overflow;
-                titleT.verticalOverflow   = VerticalWrapMode.Overflow;
-                titleT.resizeTextForBestFit = false;
-                titleT.lineSpacing        = 1.05f;
-                titleT.alignment          = TextAnchor.MiddleCenter;
+                var label = NativeUiKit.MakeText(card, text, role, size, color,
+                    TextAnchor.MiddleCenter, new Vector2(0, y), new Vector2(650, size + 18));
+                label.text = text;
+                return label;
             }
-            BuildCreditsLine(
-                credRoot,
-                "CreditsLine1",
-                "Multiplayer Mod",
-                new Vector2(0f, 86f),
-                new Vector2(900f, 44f),
-                sample.font,
-                sample.fontSize,
-                new Color(0.92f, 0.92f, 0.92f, 1f));
-
-            BuildCreditsLine(
-                credRoot,
-                "CreditsLine2",
-                "Made by Germanized / Sh0kr",
-                new Vector2(0f, 38f),
-                new Vector2(980f, 44f),
-                sample.font,
-                Mathf.Max(18, sample.fontSize - 1),
-                new Color(0.92f, 0.92f, 0.92f, 1f));
-
-            BuildCreditsLine(
-                credRoot,
-                "CreditsLine3",
-                "Made for Daniel",
-                new Vector2(0f, -40f),
-                new Vector2(860f, 42f),
-                sample.font,
-                Mathf.Max(18, sample.fontSize - 1),
-                new Color(0.92f, 0.92f, 0.92f, 1f));
-
-            BuildCreditsLine(
-                credRoot,
-                "CreditsLine4",
-                "Special thanks to Internallinked",
-                new Vector2(0f, -86f),
-                new Vector2(1080f, 38f),
-                sample.font,
-                Mathf.Max(14, sample.fontSize - 5),
-                new Color(0.84f, 0.84f, 0.84f, 0.95f));
-
-            BuildCreditsLine(
-                credRoot,
-                "CreditsLine5",
-                "cuz me and him wanna play.",
-                new Vector2(0f, -126f),
-                new Vector2(980f, 40f),
-                sample.font,
-                Mathf.Max(15, sample.fontSize - 4),
-                new Color(0.80f, 0.80f, 0.80f, 0.95f));
-
-            var hintGO = BuildText(credRoot, "HintText",
-                new Vector2(0f, -220f), new Vector2(700f, 30f),
-                sample.font, Mathf.Max(12, sample.fontSize - 6),
-                new Color(0.6f, 0.6f, 0.6f, 0.8f));
-            var hintT = hintGO.GetComponent<Text>();
-            if (hintT != null) hintT.text = "[ Press Escape to go back ]";
-
+            var titleT = Line("CREDITS", 209, 38, FontRole.Vogue, NativeUiKit.Red);
+            Line("MULTIPLAYER MOD", 56, 32, FontRole.Vogue, NativeUiKit.Ink);
+            Line("Made by Germanized / Sh0kr", 13, 26, FontRole.Memphis, NativeUiKit.Ink);
+            Line("Made for Daniel", -39, 24, FontRole.Memphis, NativeUiKit.Ink);
+            Line("'Cause me and him wanna play.", -69, 21, FontRole.Memphis, NativeUiKit.InkSoft);
+            Line("Internallinked (former developer)", -124, 21, FontRole.Memphis, NativeUiKit.InkSoft);
+            MpMenuState.CreditsBack = Line("BACK", -183, 29, FontRole.Vogue, NativeUiKit.Red).rectTransform;
+            MpMenuState.CreditsBack.sizeDelta = new Vector2(135, 48);
             // ── Append MULTIPLAYER + CREDITS to main-menu arrays ──────────────
             var mpLabelGO  = CloneItem(exitGO, MpMenuState.MainContainer, "MULTIPLAYER");
             PositionBelow(textItems, mpLabelGO);
@@ -335,6 +280,11 @@ namespace CupheadOnline.Patches
                 newTexts[MpMenuState.MainMenuCreditsIndex] = credLabelGO.GetComponent<Text>();
             }
             fi.SetValue(__instance, newTexts);
+            // The native layout group rewrites child positions. Offset the
+            // group itself so the last two rows clear the animated cup.
+            var menuRect = MpMenuState.MainContainer.transform as RectTransform;
+            if (menuRect != null)
+                menuRect.anchoredPosition += Vector2.up * (104f + (newTexts.Length - 6) * 20f);
 
             var newEnums = new SlotSelectScreen.MainMenuItem[enumItems.Length + extraCount];
             enumItems.CopyTo(newEnums, 0);
@@ -357,6 +307,17 @@ namespace CupheadOnline.Patches
                     titleT,                           "CREDITS"));
             }
 
+            var pointer = __instance.gameObject.AddComponent<MenuPointer>();
+            try
+            {
+                pointer.Build(newTexts, card);
+                MpMenuState.Pointer = pointer;
+            }
+            catch (System.Exception error)
+            {
+                UnityEngine.Object.Destroy(pointer);
+                Plugin.Log.LogWarning("[Menu] Mouse controls unavailable: " + error.Message);
+            }
             Plugin.Log.LogInfo("[Menu] Setup complete.");
         }
 
@@ -454,26 +415,6 @@ namespace CupheadOnline.Patches
             return go;
         }
 
-        static Text BuildCreditsLine(GameObject parent, string name, string text,
-                                     Vector2 pos, Vector2 size,
-                                     Font font, int fontSize, Color color)
-        {
-            var go = BuildText(parent, name, pos, size, font, fontSize, color);
-            var txt = go.GetComponent<Text>();
-            if (txt != null)
-            {
-                txt.text                 = text;
-                txt.resizeTextForBestFit = false;
-                txt.supportRichText      = false;
-                txt.horizontalOverflow   = HorizontalWrapMode.Overflow;
-                txt.verticalOverflow     = VerticalWrapMode.Truncate;
-                txt.lineSpacing          = 1f;
-                txt.alignByGeometry      = true;
-            }
-
-            return txt;
-        }
-
         // Place target one menu-step below 'above' (or below the last item if above is null).
         // Step is always derived from the spacing between existing menu items so it matches
         // the game's layout regardless of individual item sizeDelta values.
@@ -523,6 +464,18 @@ namespace CupheadOnline.Patches
     // ────────────────────────────────────────────────────────────────────────────
     //  UPDATE PATCH
     // ────────────────────────────────────────────────────────────────────────────
+
+    // Route clicks through the native menu's own transitions and sounds.
+    [HarmonyPatch(typeof(SlotSelectScreen), "GetButtonDown", new[] { typeof(CupheadButton) })]
+    internal static class MenuPointerAcceptPatch
+    {
+        static void Postfix(SlotSelectScreen __instance, CupheadButton __0, ref bool __result)
+        {
+            if (__0 == CupheadButton.Accept && MpMenuState.Pointer != null &&
+                MpMenuState.Pointer.Accept && __instance == MpMenuState.ScreenInstance)
+                __result = true;
+        }
+    }
 
     [HarmonyPatch(typeof(SlotSelectScreen), "UpdateMainMenu")]
     public static class SlotSelectUpdatePatch
@@ -650,6 +603,29 @@ namespace CupheadOnline.Patches
 
         static bool Prefix(SlotSelectScreen __instance)
         {
+            if (ShortcutsCard.Visible)
+            {
+                if (BackPressed(__instance) || Input.GetMouseButtonDown(1))
+                {
+                    ShortcutsCard.Toggle();
+                    _lastBackTime = Time.unscaledTime;
+                }
+                return false;
+            }
+            var pointer = MpMenuState.Pointer;
+            if (pointer != null)
+            {
+                bool main = !CreditsState.InCredits && !MpMenuState.InMpMenu;
+                pointer.Tick(main);
+                if (main && Time.unscaledTime - _lastBackTime >= .2f &&
+                    (MpMenuState.TimeSinceStartField == null || (float)MpMenuState.TimeSinceStartField.GetValue(__instance) >= .75f)
+                    && pointer.MainMenu(__instance))
+                {
+                    EnterCredits(__instance);
+                    return false;
+                }
+            }
+
             // Credits panel blocks all normal menu processing
             if (CreditsState.InCredits)
             {
@@ -670,11 +646,11 @@ namespace CupheadOnline.Patches
 
         static void Postfix(SlotSelectScreen __instance)
         {
-            if (MpMenuState.InMpMenu || CreditsState.InCredits) return;
+            if (MpMenuState.InMpMenu || CreditsState.InCredits || ShortcutsCard.Visible) return;
 
             // Prevent the same Accept press used to leave a sub-menu from
             // immediately re-opening it on the restored main-menu selection.
-            if (Time.time - _lastBackTime < 0.2f) return;
+            if (Time.unscaledTime - _lastBackTime < 0.2f) return;
 
             if (MpMenuState.TimeSinceStartField != null)
             {
@@ -711,6 +687,11 @@ namespace CupheadOnline.Patches
         static void UpdateMainFooterText()
         {
             if (MpMenuState.MainFooterText == null) return;
+            if (UiPreview.Overlays)
+            {
+                MpMenuState.MainFooterText.text = string.Empty;
+                return;
+            }
 
             string footer = "CupHeads v" + PluginInfo.VERSION;
             if (UpdateChecker.UpdateAvailable)
@@ -739,7 +720,9 @@ namespace CupheadOnline.Patches
 
         static void RunCredits(SlotSelectScreen inst)
         {
-            if (!BackPressed(inst)) return;
+            if (!BackPressed(inst) && !MpMenuState.Btn(inst, CupheadButton.Accept) &&
+                !(MpMenuState.Pointer?.ClickBack(MpMenuState.CreditsBack) ?? false)) return;
+            _lastBackTime = Time.unscaledTime;
             PlayMenuSound("level_menu_confirm");
             ExitCredits(inst);
         }
@@ -781,13 +764,8 @@ namespace CupheadOnline.Patches
             else
                 SetCanvasVisible(CreditsState.CreditsCanvasGroup, CreditsState.CreditsContainer, false);
 
-            // Restore menu selection to CREDITS item
-            var sf   = MpMenuState.SelectionField;
-            if (sf != null)
-                sf.SetValue(inst, MpMenuState.MainMenuCreditsIndex >= 0
-                    ? MpMenuState.MainMenuCreditsIndex
-                    : MpMenuState.SavedMainSel);
-
+            // A badge click need not have come from the Credits row.
+            MpMenuState.SelectionField?.SetValue(inst, MpMenuState.SavedMainSel);
             Plugin.Log.LogInfo("[Menu] Exited Credits.");
         }
 
@@ -999,6 +977,12 @@ namespace CupheadOnline.Patches
 
         internal static string TourPhaseName(int phase) => ((Phase)phase).ToString();
 
+        internal static void TourExitCredits()
+        {
+            if (CreditsState.InCredits && MpMenuState.ScreenInstance != null)
+                ExitCredits(MpMenuState.ScreenInstance);
+        }
+
         internal static bool TourOpenLobby()
         {
             var inst = MpMenuState.ScreenInstance;
@@ -1021,6 +1005,12 @@ namespace CupheadOnline.Patches
             var inst = MpMenuState.ScreenInstance;
             if (inst != null && MpMenuState.InMpMenu)
                 ExitMpMenu(inst, preserveConnection: true);
+        }
+
+        internal static void TourClickBack()
+        {
+            if (_preview == Phase.Idle)
+                MpMenuState.Pointer?.TourClick(MpMenuState.View.RowRect(RowBack));
         }
 
         static string Shorten(string s, int max)
@@ -1459,10 +1449,24 @@ namespace CupheadOnline.Patches
             int index = IndexOfRow(_selectedId);
             if (index < 0) index = Mathf.Max(0, IndexOfRow(PrimaryRow(_phase)));
             int count = _rows.Count;
+            var pointer = MpMenuState.Pointer;
+            bool click = false;
+            int wheel = 0;
 
             if (count > 0)
             {
                 int prev = index;
+                if (pointer != null && pointer.HasPointerInput)
+                {
+                    int id = MpMenuState.View.RowAt(pointer.Position);
+                    int hovered = IndexOfRow(id);
+                    if (hovered >= 0)
+                    {
+                        index = hovered;
+                        click = pointer.Click(id) && (!UiTour.Active || id == RowBack);
+                        if (!click && !UiTour.Active) wheel = pointer.Wheel;
+                    }
+                }
                 if (MpMenuState.Btn(inst, CupheadButton.MenuDown))
                     index = (index + 1) % count;
                 if (MpMenuState.Btn(inst, CupheadButton.MenuUp))
@@ -1473,19 +1477,20 @@ namespace CupheadOnline.Patches
             }
 
             int dir = MpMenuState.Btn(inst, CupheadButton.MenuRight) ? 1
-                    : MpMenuState.Btn(inst, CupheadButton.MenuLeft) ? -1 : 0;
-            if (dir != 0 && count > 0 && _rows[index].Value != null)
+                    : MpMenuState.Btn(inst, CupheadButton.MenuLeft) ? -1 : wheel;
+            if (dir != 0 && count > 0 && _rows[index].Enabled && _rows[index].Value != null)
             {
                 ChangePicker(inst, _selectedId, dir);
                 PlayMenuSound("level_menu_move");
             }
 
-            if (BackPressed(inst))
+            if (BackPressed(inst) || (pointer != null && (pointer.BackDown ||
+                (pointer.HasPointerInput && pointer.ClickBack(MpMenuState.BackPromptField?.GetValue(inst) as RectTransform)))))
             {
                 // Debounce: ignore rapid double-presses (prevents double-shutdown)
-                if (Time.time - _lastBackTime >= 0.2f)
+                if (Time.unscaledTime - _lastBackTime >= 0.2f)
                 {
-                    _lastBackTime = Time.time;
+                    _lastBackTime = Time.unscaledTime;
                     PlayMenuSound("level_menu_confirm");
                     HandleBack(inst);
                 }
@@ -1493,7 +1498,7 @@ namespace CupheadOnline.Patches
                 return;
             }
 
-            if (count > 0 && MpMenuState.Btn(inst, CupheadButton.Accept))
+            if (count > 0 && (click || MpMenuState.Btn(inst, CupheadButton.Accept)))
             {
                 var row = _rows[index];
                 PlayMenuSound("level_menu_confirm");
@@ -1975,7 +1980,7 @@ namespace CupheadOnline.Patches
                     yield break;
                 }
                 yield return null;
-                waited += Time.deltaTime;
+                waited += Time.unscaledDeltaTime;
             }
 
             // Bail if cancelled, exited, or already connected

@@ -547,6 +547,14 @@ namespace CupheadOnline.Sync
             _recoveryBurstFrames = Mathf.Max(_recoveryBurstFrames, frames);
         }
 
+        internal static bool TryGetBossRange(out float current, out float total)
+        {
+            total = 0f;
+            if (!TryGetLocalBossHp(out current)) return false;
+            total = (float)_bossTotalHealth.GetValue(_bossProperties);
+            return total > 0f && current >= 0f && current <= total;
+        }
+
         /// <summary>Reads the active level's boss health, if a boss properties object exists.</summary>
         public static bool TryGetLocalBossHp(out float currentHp)
         {

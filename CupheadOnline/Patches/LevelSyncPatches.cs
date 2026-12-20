@@ -38,6 +38,15 @@ namespace CupheadOnline.Patches
         }
     }
 
+    [HarmonyPatch(typeof(Level), "_OnLose")]
+    public static class LevelLossGatePatch
+    {
+        static bool Prefix(Level __instance)
+        {
+            return !MultiplayerSession.IsActive || LevelOutcomeSync.AllowLoss(__instance);
+        }
+    }
+
     [HarmonyPatch(typeof(AbstractPauseGUI), "PauseGameplay")]
     public static class PauseGuiPauseGameplayPatch
     {

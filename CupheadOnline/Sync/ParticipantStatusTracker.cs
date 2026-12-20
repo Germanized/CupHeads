@@ -18,6 +18,7 @@ namespace CupheadOnline.Sync
             public bool IsMugman;
             public bool IsKnown;
             public uint Tick;
+            public uint Sequence;
         }
 
         static readonly Dictionary<byte, ParticipantStatus> _statuses =
@@ -36,14 +37,40 @@ namespace CupheadOnline.Sync
             ResetOwnedStatus();
         }
 
-        public static void Apply(PlayerStatusPacket pkt)
+        static uint _outgoingSequence;
+
+        internal static void Remove(byte id)
         {
+            _statuses.Remove(id);
+            ParticipantReviveController.OnParticipantLeft(id);
+        }
+
+        // Never apply a packet to the Unity object after rejecting it in the
+        // cache. Multiple health events can share a physics tick, even at 60 Hz.
+        internal static bool Receive(PlayerStatusPacket pkt)
+        {
+            if (!MultiplayerSession.IsActive || !pkt.IsValid || Level.Current == null
+                || SceneLoader.CurrentlyLoading || pkt.ParticipantId == byte.MaxValue)
+                return false;
+
+            if (pkt.ParticipantId <= (byte)PlayerId.PlayerTwo
+                && MultiplayerSession.IsBodyOwnedLocally((PlayerId)pkt.ParticipantId))
+                return false;
+
             ParticipantStatus existing;
             if (_statuses.TryGetValue(pkt.ParticipantId, out existing)
-             && NetTick.IsOlder(pkt.Tick, existing.Tick))
-            {
-                return;
-            }
+                && !NetTick.IsNewer(pkt.Sequence, existing.Sequence))
+                return false;
+
+            Store(pkt);
+            ApplyOwnerStats(pkt);
+            return true;
+        }
+
+        static void Store(PlayerStatusPacket pkt)
+        {
+            if (!pkt.IsDead)
+                ParticipantReviveController.Forget(pkt.ParticipantId);
 
             _statuses[pkt.ParticipantId] = new ParticipantStatus
             {
@@ -56,6 +83,7 @@ namespace CupheadOnline.Sync
                 IsMugman = pkt.IsMugman,
                 IsKnown = true,
                 Tick = pkt.Tick,
+                Sequence = pkt.Sequence,
             };
         }
 
@@ -113,6 +141,9 @@ namespace CupheadOnline.Sync
                 Flags = flags,
                 Tick = MultiplayerSession.Tick,
                 SuperMeter = player.stats.SuperMeter,
+                PosX = player.transform.position.x,
+                PosY = player.transform.position.y,
+                Sequence = unchecked(++_outgoingSequence),
             };
             return true;
         }
@@ -123,10 +154,9 @@ namespace CupheadOnline.Sync
         // simulated, so the two copies of a player drifted apart: an EX or super
         // the owner could fire did nothing on the other machine (or vice versa).
         // The owner of a body (see MultiplayerSession.IsBodyOwnedLocally) now
-        // streams its meter, and the other machine adopts it. Health only ever
-        // moves up this way (heals, revives, missed absorbs); losses still arrive
-        // as the owner's replicated hits, so a status that overtakes its hit can
-        // never apply the same damage twice.
+        // streams its meter, health and revive position. The native hit is
+        // sent first. The following status repairs divergent invulnerability,
+        // shields, missed hits, donations and revives.
 
         static readonly float[] LastSentMeter = { -1f, -1f };
         static readonly int[] LastSentHealth = { -1, -1 };
@@ -137,6 +167,8 @@ namespace CupheadOnline.Sync
             HarmonyLib.AccessTools.Method(typeof(PlayerStatsManager), "OnSuperChanged");
         static readonly System.Reflection.MethodInfo OnHealthChangedMethod =
             HarmonyLib.AccessTools.Method(typeof(PlayerStatsManager), "OnHealthChanged");
+        static readonly System.Reflection.MethodInfo OnStatsDeathMethod =
+            HarmonyLib.AccessTools.Method(typeof(PlayerStatsManager), "OnStatsDeath");
         // Both properties have private setters.
         static readonly System.Reflection.MethodInfo SuperMeterSetter =
             HarmonyLib.AccessTools.PropertySetter(typeof(PlayerStatsManager), "SuperMeter");
@@ -148,7 +180,7 @@ namespace CupheadOnline.Sync
         {
             if (!MultiplayerSession.IsActive || LocalDevSession.IsActive || Plugin.Net == null || !Plugin.Net.IsConnected)
                 return;
-            if (Level.Current == null)
+            if (Level.Current == null || SceneLoader.CurrentlyLoading || Level.Current.Ending)
                 return;
 
             float now = Time.unscaledTime;
@@ -164,8 +196,12 @@ namespace CupheadOnline.Sync
 
                 float meter = player.stats.SuperMeter;
                 int health = player.stats.Health;
-                bool changed = Mathf.Abs(meter - LastSentMeter[i]) >= 0.25f || health != LastSentHealth[i];
-                if (!(changed && now >= NextSendAt[i]) && now < NextHeartbeatAt[i])
+                // OnPreRevive has assigned HP but the native animation hasn't
+                // completed. Wait until OnRevive reactivates the body.
+                if (health > 0 && !player.gameObject.activeInHierarchy)
+                    continue;
+                bool meterDue = Mathf.Abs(meter - LastSentMeter[i]) >= 0.25f && now >= NextSendAt[i];
+                if (health == LastSentHealth[i] && !meterDue && now < NextHeartbeatAt[i])
                     continue;
 
                 LastSentMeter[i] = meter;
@@ -176,25 +212,36 @@ namespace CupheadOnline.Sync
             }
         }
 
-        /// <summary>A status from the peer that owns this body: adopt its meter (and heals).</summary>
-        public static void ApplyOwnerStats(PlayerStatusPacket pkt)
+        static void ApplyOwnerStats(PlayerStatusPacket pkt)
         {
-            if (!pkt.HasLevelStats || pkt.IsDead || pkt.ParticipantId > (byte)PlayerId.PlayerTwo)
-                return;
-            if (Level.Current == null || LocalDevSession.IsActive)
+            if (pkt.ParticipantId > (byte)PlayerId.PlayerTwo || LocalDevSession.IsActive || Level.Current.Ending)
                 return;
 
             var id = (PlayerId)pkt.ParticipantId;
-            if (!MultiplayerSession.IsNetworkControlledPlayer(id) || MultiplayerSession.IsBodyOwnedLocally(id))
-                return;
-
             var player = GetPlayerSafe(id);
-            if (player == null || player.IsDead || player.stats == null)
+            if (player == null || player.stats == null)
                 return;
 
             var stats = player.stats;
             try
             {
+                if (pkt.IsDead)
+                {
+                    if (!player.IsDead && player.gameObject.activeInHierarchy && OnStatsDeathMethod != null
+                        && HealthSetter != null && OnHealthChangedMethod != null)
+                    {
+                        HealthSetter.Invoke(stats, new object[] { 0 });
+                        OnHealthChangedMethod.Invoke(stats, null);
+                        // This fires the native ghost, death counters and loss
+                        // check. Setting HP alone leaves a controllable corpse.
+                        OnStatsDeathMethod.Invoke(stats, null);
+                    }
+                    return;
+                }
+
+                if (player.IsDead)
+                    ParticipantReviveController.ReviveBody(id, new Vector2(pkt.PosX, pkt.PosY));
+
                 if (SuperMeterSetter != null && Mathf.Abs(stats.SuperMeter - pkt.SuperMeter) > 0.01f)
                 {
                     SuperMeterSetter.Invoke(stats, new object[] { Mathf.Clamp(pkt.SuperMeter, 0f, stats.SuperMeterMax) });
@@ -202,7 +249,7 @@ namespace CupheadOnline.Sync
                         OnSuperChangedMethod.Invoke(stats, new object[] { false });
                 }
 
-                if (HealthSetter != null && pkt.Health > stats.Health && pkt.Health <= stats.HealthMax)
+                if (HealthSetter != null && pkt.Health != stats.Health && pkt.Health <= stats.HealthMax)
                 {
                     HealthSetter.Invoke(stats, new object[] { (int)pkt.Health });
                     if (OnHealthChangedMethod != null)
@@ -237,7 +284,7 @@ namespace CupheadOnline.Sync
             if (!TryBuildLocalPacket(player, out pkt))
                 return;
 
-            Apply(pkt);
+            Store(pkt);
         }
 
         public static void CaptureLocal(PlayerId playerId)
@@ -251,7 +298,7 @@ namespace CupheadOnline.Sync
             if (!TryBuildLocalPacket(player, out pkt))
                 return;
 
-            Apply(pkt);
+            Store(pkt);
             if (Plugin.Net != null && Plugin.Net.IsConnected && MultiplayerSession.IsActive)
                 Plugin.Net.SendPlayerStatus(ref pkt);
         }
@@ -313,48 +360,6 @@ namespace CupheadOnline.Sync
             }
 
             return donorParticipantId != byte.MaxValue;
-        }
-
-        public static bool TryGetBestReviveTarget(byte donorParticipantId, Vector2 requestPos, out byte targetParticipantId, out Vector2 targetPos)
-        {
-            targetParticipantId = byte.MaxValue;
-            targetPos = requestPos;
-
-            float bestDistance = float.MaxValue;
-            _sortedIds.Clear();
-            _sortedIds.Add((byte)PlayerId.PlayerOne);
-            _sortedIds.Add((byte)PlayerId.PlayerTwo);
-            foreach (var entry in _statuses)
-            {
-                if (_sortedIds.Contains(entry.Key))
-                    continue;
-                _sortedIds.Add(entry.Key);
-            }
-
-            for (int i = 0; i < _sortedIds.Count; i++)
-            {
-                ParticipantStatus status;
-                if (!TryGet(_sortedIds[i], out status))
-                    continue;
-                if (!status.IsKnown || !status.IsDead)
-                    continue;
-                if (status.ParticipantId == donorParticipantId)
-                    continue;
-
-                Vector2 candidatePos;
-                if (!TryGetPosition(status.ParticipantId, out candidatePos))
-                    continue;
-
-                float sqrDistance = (candidatePos - requestPos).sqrMagnitude;
-                if (sqrDistance >= bestDistance)
-                    continue;
-
-                bestDistance = sqrDistance;
-                targetParticipantId = status.ParticipantId;
-                targetPos = candidatePos;
-            }
-
-            return targetParticipantId != byte.MaxValue;
         }
 
         public static int AppendKnownParticipants(List<byte> target, bool includeBuiltIn = false)

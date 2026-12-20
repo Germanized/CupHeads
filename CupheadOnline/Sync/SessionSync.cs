@@ -22,6 +22,7 @@ namespace CupheadOnline.Sync
         private static SaveProfilePacket? _localSaveProfile;
         private static SaveProfilePacket? _remoteSaveProfile;
         private static SessionSnapshotPacket? _lastHostSnapshot;
+        private static string _deferredRecovery;
 
         private static byte _trackedSaveSlot = byte.MaxValue;
         private static Scenes _trackedMapScene = Scenes.scene_map_world_1;
@@ -80,6 +81,15 @@ namespace CupheadOnline.Sync
 
             if (MultiplayerSession.IsHost)
             {
+                if (SceneLoader.CurrentlyLoading) return;
+                if (_deferredRecovery != null)
+                {
+                    var reason = _deferredRecovery;
+                    _deferredRecovery = null;
+                    BroadcastRecoveryBundle(reason);
+                    _nextHostSnapshotAt = Time.unscaledTime + 1f;
+                    return;
+                }
                 if (Time.unscaledTime >= _nextHostSnapshotAt)
                 {
                     if (_hasTrackedSave && IsTitleScene())
@@ -369,7 +379,7 @@ namespace CupheadOnline.Sync
 
         public static void BroadcastSessionSnapshot(bool reliable)
         {
-            if (Plugin.Net == null || !Plugin.Net.IsConnected || !MultiplayerSession.IsHost)
+            if (Plugin.Net == null || !Plugin.Net.IsConnected || !MultiplayerSession.IsHost || SceneLoader.CurrentlyLoading)
                 return;
 
             var pkt = new SessionSnapshotPacket
@@ -391,6 +401,13 @@ namespace CupheadOnline.Sync
         {
             if (Plugin.Net == null || !Plugin.Net.IsConnected || !MultiplayerSession.IsHost)
                 return;
+            // During the load the seed already describes the next scene, but
+            // Level.Current and the save can still describe the previous one.
+            if (SceneLoader.CurrentlyLoading)
+            {
+                _deferredRecovery = reason ?? "Scene transition";
+                return;
+            }
 
             if (_hasTrackedSave)
             {
@@ -408,6 +425,7 @@ namespace CupheadOnline.Sync
                 RngSeed = RngSync.CurrentSeed,
             };
             Plugin.Net.SendSessionStart(ref start);
+            LevelOutcomeSync.ResendOutcome();
             BroadcastSessionSnapshot(true);
             EnemySyncManager.TriggerRecoveryBurst();
 
@@ -928,22 +946,22 @@ namespace CupheadOnline.Sync
             string localScene = GetActiveSceneName();
             if (string.IsNullOrEmpty(snapshot.SceneName)
              || string.IsNullOrEmpty(localScene)
-             || string.Equals(snapshot.SceneName, localScene, StringComparison.OrdinalIgnoreCase))
+             || SceneInbox.HasPending
+             || (string.Equals(snapshot.SceneName, localScene, StringComparison.OrdinalIgnoreCase)
+                 && (!snapshot.IsInLevel || snapshot.RngSeed == RngSync.CurrentSeed)))
                 return;
 
             string targetKey = snapshot.IsInLevel
-                ? "level:" + snapshot.CurrentLevel
+                ? "level:" + snapshot.CurrentLevel + ":" + snapshot.RngSeed
                 : "scene:" + snapshot.SceneName + ":" + snapshot.CurrentMapScene;
             if (targetKey == _lastAutoFollowTarget && Time.unscaledTime - _lastAutoFollowAt < 2.5f)
                 return;
             if (SceneLoader.CurrentlyLoading)
                 return;
 
-            if (snapshot.RngSeed != 0u)
-                RngSync.SetSeed(snapshot.RngSeed);
-
             if (snapshot.IsInLevel && Enum.IsDefined(typeof(Levels), snapshot.CurrentLevel))
             {
+                RngSync.SetSeed(snapshot.RngSeed);
                 _lastAutoFollowTarget = targetKey;
                 _lastAutoFollowAt = Time.unscaledTime;
                 ConnectionHUD.Show("Following host into level...");
@@ -959,6 +977,7 @@ namespace CupheadOnline.Sync
             if (!ShouldAutoFollowScene(targetScene))
                 return;
 
+            RngSync.SetSeed(snapshot.RngSeed);
             _lastAutoFollowTarget = targetKey;
             _lastAutoFollowAt = Time.unscaledTime;
             ConnectionHUD.Show("Following host scene...");
@@ -1081,6 +1100,7 @@ namespace CupheadOnline.Sync
 
         private static void HandleSessionEnded()
         {
+            _deferredRecovery = null;
             _localSaveProfile = null;
             _remoteSaveProfile = null;
             _lastHostSnapshot = null;

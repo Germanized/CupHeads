@@ -21,6 +21,7 @@ namespace CupheadOnline.Patches
             EquipMenuSync.OnSceneChanged();
             DicePalaceSync.OnSceneChanged();
             EnemySyncManager.Reset();
+            DesyncSentinel.Reset();
             DamageAuthority.ResetAll();
             ParticipantReviveController.Reset();
             EnemyRegistry.Clear();
@@ -33,7 +34,7 @@ namespace CupheadOnline.Patches
             ParticipantStatusTracker.Reset();
             PlayerColorSync.Reset();
             UI.BossHealthBarOverlay.Reset();
-            UI.BattleAssistHud.Reset();
+            UI.BattleAssistHud.Hide();
         }
 
         internal static void AllowNextClientSceneLoad()

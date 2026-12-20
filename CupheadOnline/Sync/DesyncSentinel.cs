@@ -24,6 +24,8 @@ namespace CupheadOnline.Sync
 
         static float _nextSampleAt;
         static int _mismatchStreak;
+        static uint _lastSampleTick;
+        static bool _hasSample;
         static float _lastActionAt = -1000f;
 
         static DesyncSentinel()
@@ -77,17 +79,21 @@ namespace CupheadOnline.Sync
         {
             if (!Plugin.EnableDesyncSentinel || !MultiplayerSession.IsClient)
                 return;
-            if (Level.Current == null)
+            if (Level.Current == null || Level.Current.Ending || SceneLoader.CurrentlyLoading
+                || (_hasSample && !NetTick.IsNewer(pkt.Tick, _lastSampleTick)))
                 return;
+            _hasSample = true;
+            _lastSampleTick = pkt.Tick;
 
             bool mismatch = false;
+            bool bossMismatch = false;
 
             float localBossHp;
             if (pkt.HasBossHp && EnemySyncManager.TryGetLocalBossHp(out localBossHp))
             {
                 float tolerance = Mathf.Max(BOSS_HP_TOLERANCE_ABS, pkt.BossHp * BOSS_HP_TOLERANCE_PCT);
                 if (Mathf.Abs(localBossHp - pkt.BossHp) > tolerance)
-                    mismatch = true;
+                    bossMismatch = mismatch = true;
             }
 
             // Only judge the host-owned proxy (P1 on the guest); the guest's own
@@ -116,7 +122,7 @@ namespace CupheadOnline.Sync
             Plugin.Log.LogWarning("[DesyncSentinel] Repeated state mismatch - auto-correcting and requesting resync.");
             ConnectionHUD.Show("Desync detected - auto-resyncing...");
 
-            if (pkt.HasBossHp)
+            if (bossMismatch)
                 EnemySyncManager.ForceLocalBossHp(pkt.BossHp);
             SessionSync.RequestRecovery();
         }
@@ -139,8 +145,9 @@ namespace CupheadOnline.Sync
             }
         }
 
-        static void Reset()
+        internal static void Reset()
         {
+            _hasSample = false;
             _nextSampleAt = 0f;
             _mismatchStreak = 0;
             _lastActionAt = -1000f;

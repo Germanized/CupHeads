@@ -6,15 +6,9 @@ using System.Reflection;
 namespace CupheadOnline.Sync
 {
     /// <summary>
-    /// Tracks which incoming damage events the CLIENT is authorised to apply.
-    ///
-    /// The host sends a DamageEventPacket whenever a player takes damage.
-    /// The client queues an "authorised token" keyed by (targetPlayerId, tick).
-    /// When PlayerDamageReceiver.TakeDamage fires locally on the client, the prefix
-    /// patch checks this store and only allows execution if a matching token exists.
-    ///
-    /// This prevents the client from double-counting damage from locally-simulated
-    /// hits AND from host-sourced projectiles.
+    /// Replay an owner-confirmed hit through the native player damage receiver.
+    /// The prefix only permits this synthetic hit for its intended body. The
+    /// subsequent health status repairs hits blocked by a drifting local timer.
     /// </summary>
     public static class DamageAuthority
     {
@@ -46,7 +40,10 @@ namespace CupheadOnline.Sync
 
         public static void ApplyAuthorized(DamageEventPacket pkt)
         {
-            if (Level.Current == null)
+            if (Level.Current == null || Level.Current.Ending || SceneLoader.CurrentlyLoading
+                || pkt.TargetPlayerId > (byte)PlayerId.PlayerTwo
+                || !NetProtocol.Finite(pkt.Damage) || !NetProtocol.Finite(pkt.StoneTime)
+                || pkt.Damage < 0f || pkt.StoneTime < 0f)
                 return;
 
             uint previousTick;
@@ -67,8 +64,8 @@ namespace CupheadOnline.Sync
                 return;
             }
 
-            if (player == null) return;
-            if (!(player is LevelPlayerController)) return;
+            if (player == null || player.stats == null || player.IsDead) return;
+            if (!(player is LevelPlayerController) && !(player is PlanePlayerController)) return;
             var dr = player.damageReceiver as PlayerDamageReceiver;
             if (dr == null) return;
 

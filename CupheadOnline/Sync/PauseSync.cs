@@ -39,7 +39,7 @@ namespace CupheadOnline.Sync
             get
             {
                 var level = Level.Current;
-                return level != null && level.Started && !level.Ending && !LevelReadyGate.IsHolding;
+                return level != null && level.Started && !level.Ending && !SceneLoader.CurrentlyLoading && !LevelReadyGate.IsHolding;
             }
         }
 
@@ -75,13 +75,26 @@ namespace CupheadOnline.Sync
         /// <summary>The partner opened or closed their pause menu.</summary>
         public static void OnRemotePause(bool paused)
         {
-            _remotePaused = paused;
-            if (!Enabled || Level.Current == null)
-                return;
+            _remotePaused = Enabled && paused;
+            Update();
+        }
 
-            if (paused)
+        public static void Update()
+        {
+            if (!_remotePaused && !_frozenForRemote) return;
+            if (!Enabled || (_frozenForRemote && Level.Current == null)
+                || (Level.Current != null && Level.Current.Ending && !SceneLoader.CurrentlyLoading))
             {
-                if (!InPlayableLevel || PauseManager.state == PauseManager.State.Paused)
+                _remotePaused = false;
+                if (_frozenForRemote && !_localMenuOpen) Resume(null);
+                return;
+            }
+
+            // The ready gate can own the native pause when PauseOn arrives.
+            // Keep the intent and take over only after it releases the level.
+            if (_remotePaused)
+            {
+                if (_localMenuOpen || !InPlayableLevel || PauseManager.state == PauseManager.State.Paused)
                     return;
 
                 PauseManager.Pause();
@@ -92,16 +105,6 @@ namespace CupheadOnline.Sync
 
             if (_frozenForRemote && !_localMenuOpen)
                 Resume("Your partner resumed - let's go!");
-        }
-
-        public static void Update()
-        {
-            if (!_frozenForRemote)
-                return;
-
-            // Never leave a world frozen for a partner who is gone.
-            if (!Enabled || Level.Current == null)
-                Resume(null);
         }
 
         public static void OnSceneChanged()
@@ -140,7 +143,7 @@ namespace CupheadOnline.Sync
             if (Plugin.Net == null || !Plugin.Net.IsConnected)
                 return;
 
-            var pkt = new SessionSignalPacket { Signal = (byte)kind };
+            var pkt = new SessionSignalPacket { Signal = (byte)kind, SceneSeed = RngSync.CurrentSeed };
             Plugin.Net.SendSessionSignal(ref pkt);
         }
     }

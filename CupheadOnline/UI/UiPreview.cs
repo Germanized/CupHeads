@@ -21,7 +21,7 @@ namespace CupheadOnline.UI
         public const string PartnerCharacter = "Mugman";
         public const int Ping = 42;
 
-        internal static bool FlagPresent => Enabled || Diagnostics.UiTour.Active;
+        internal static bool FlagPresent => Enabled;
 
         static bool Enabled
         {
@@ -48,6 +48,7 @@ namespace CupheadOnline.UI
         /// <summary>0 = off, 1 = fight overlays, 2 = results card.</summary>
         public static void SetStep(int step)
         {
+            if (_step == 1 && step != 1) CommWheel.ClearPreviewToast();
             _step = step;
             Overlays = _step == 1;
             Plugin.Log.LogInfo("[UiPreview] Step " + _step);

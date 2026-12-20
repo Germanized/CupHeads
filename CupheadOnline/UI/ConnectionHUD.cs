@@ -18,6 +18,7 @@ namespace CupheadOnline.UI
     public class ConnectionHUD : MonoBehaviour
     {
         public static ConnectionHUD Instance { get; private set; }
+        internal static bool Visible => Instance != null && Instance._alpha > 0f;
 
         const float MessageSeconds = 3.5f;
         const float LevelIntroSeconds = 4f;

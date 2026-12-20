@@ -479,18 +479,9 @@ namespace CupheadOnline.Net
             JoinLobby,
         }
 
-        enum HostPeerStage
-        {
-            Lobby,
-            WaitingHello,
-            WaitingReady,
-            Connected,
-        }
-
-        sealed class HostPeerInfo
+        sealed class HostPeerInfo : HostHandshake
         {
             public CSteamID SteamId;
-            public HostPeerStage Stage;
             public DateTime LastReceiveUtc;
             public float StageEnteredTime;
             public string CachedName;
@@ -630,7 +621,7 @@ namespace CupheadOnline.Net
 
         void OnLobbyCreated(LobbyCreated_t r, bool ioFail)
         {
-            if (!_steamReady) return;
+            if (!_steamReady || !_isHost || _state != NetState.CreatingLobby) return;
 
             if (ioFail || r.m_eResult != EResult.k_EResultOK)
             {
@@ -674,7 +665,7 @@ namespace CupheadOnline.Net
         {
             if (!_steamReady) return;
 
-            if (_lobbyId != CSteamID.Nil && !IsLobbyMember(req.m_steamIDRemote))
+            if (_lobbyId == CSteamID.Nil || !IsLobbyMember(req.m_steamIDRemote))
             {
                 Plugin.Log.LogWarning("[SteamNet] Rejected P2P from non-lobby peer.");
                 return;
@@ -692,6 +683,7 @@ namespace CupheadOnline.Net
             {
                 var info = GetOrCreateHostPeer(req.m_steamIDRemote);
                 info.LastReceiveUtc = DateTime.UtcNow;
+                if (!info.CanBegin) return;
 
                 if (_peerId == CSteamID.Nil || (_peerId == req.m_steamIDRemote && _state != NetState.Connected))
                 {
@@ -762,7 +754,7 @@ namespace CupheadOnline.Net
 
         void OnLobbyEntered(LobbyEnter_t r, bool ioFail)
         {
-            if (!_steamReady) return;
+            if (!_steamReady || _isHost || _state != NetState.JoiningLobby) return;
 
             if (ioFail || r.m_EChatRoomEnterResponse
                        != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
@@ -773,6 +765,11 @@ namespace CupheadOnline.Net
             }
             _lobbyId = new CSteamID(r.m_ulSteamIDLobby);
             _peerId  = SteamMatchmaking.GetLobbyOwner(_lobbyId);
+            if (_peerId == CSteamID.Nil || _peerId == SteamUser.GetSteamID())
+            {
+                HandleDisconnect("The host left this lobby. Ask them for a new invite.");
+                return;
+            }
             _lastRetryPeerName = FriendName(_peerId);
             _nextQueuePollTime = 0f;
             PublishLocalLobbyMemberData();
@@ -808,11 +805,10 @@ namespace CupheadOnline.Net
 
         void OnReadyReceived(CSteamID sender)
         {
-            if (!_isHost || sender == CSteamID.Nil)
+            HostPeerInfo peer;
+            if (!_isHost || !_hostPeers.TryGetValue(sender.m_SteamID, out peer)
+                || peer.Stage != HostPeerStage.WaitingReady)
                 return;
-
-            if (_peerId == CSteamID.Nil)
-                _peerId = sender;
 
             FinishConnect(sender);
             Plugin.Log.LogInfo("[SteamNet] Ready received from " + FriendName(sender) + " - fully connected.");
@@ -862,7 +858,10 @@ namespace CupheadOnline.Net
 
             // OnConnected also sends the host's recovery bundle (save, scene,
             // RNG seed, enemy burst) to the newly connected guest.
-            SessionSync.OnConnected(_isHost);
+            if (_isHost && connectedPeer != _peerId)
+                SessionSync.BroadcastRecoveryBundle("Additional participant connected.");
+            else
+                SessionSync.OnConnected(_isHost);
         }
 
         // ── Disconnect / failure ──────────────────────────────────────────────
@@ -878,7 +877,7 @@ namespace CupheadOnline.Net
 
                 // Only the primary link ends the session; a queued or extra
                 // participant failing must not drop the active partner.
-                if (_peerId == CSteamID.Nil || remote == _peerId)
+                if (_peerId != CSteamID.Nil && remote == _peerId)
                 {
                     HandleDisconnect(DescribeP2PFailure(err));
                     return;
@@ -907,8 +906,11 @@ namespace CupheadOnline.Net
             bool entered = (cb.m_rgfChatMemberStateChange &
                             (uint)EChatMemberStateChange.k_EChatMemberStateChangeEntered) != 0;
             var changed = new CSteamID(cb.m_ulSteamIDUserChanged);
+            var lobby = new CSteamID(cb.m_ulSteamIDLobby);
             MainThreadQueue.Enqueue(() =>
             {
+                if (lobby != _lobbyId || _lobbyId == CSteamID.Nil)
+                    return;
                 if (_isHost)
                     RefreshHostLobbyRoster();
 
@@ -1097,6 +1099,7 @@ namespace CupheadOnline.Net
                 case NetState.CreatingLobby:
                     if (elapsed > LOBBY_TIMEOUT)
                     {
+                        _crLobbyCreated?.Cancel();
                         MultiplayerSession.End();
                         SetState(NetState.Error,
                             "Steam took too long to create the lobby.\nUse Retry Last or Host Game to try again.");
@@ -1106,6 +1109,7 @@ namespace CupheadOnline.Net
                 case NetState.JoiningLobby:
                     if (elapsed > LOBBY_TIMEOUT)
                     {
+                        _crLobbyEntered?.Cancel();
                         MultiplayerSession.End();
                         SetState(NetState.Error,
                             "Steam took too long to join the lobby.\nUse Retry Last or Join Game to try again.");
@@ -1217,13 +1221,19 @@ namespace CupheadOnline.Net
             if (_peerSessionParticipantIds.TryGetValue(sender.m_SteamID, out participantId))
                 return participantId;
 
-            while (_nextSessionParticipantId <= (byte)PlayerId.PlayerTwo
-                || _peerSessionParticipantIds.ContainsValue(_nextSessionParticipantId))
+            // Reuse vacated slots after participants cycle through a lobby.
+            // Never wrap into a built-in slot or publish an unmapped ID.
+            if (_nextSessionParticipantId >= MAX_LOBBY_MEMBERS)
+                _nextSessionParticipantId = 2;
+            for (int i = 2; i < MAX_LOBBY_MEMBERS; i++)
             {
-                _nextSessionParticipantId++;
-                if (_nextSessionParticipantId == INVALID_PARTICIPANT_ID)
-                    return INVALID_PARTICIPANT_ID;
+                if (!_peerSessionParticipantIds.ContainsValue(_nextSessionParticipantId))
+                    break;
+                if (++_nextSessionParticipantId >= MAX_LOBBY_MEMBERS)
+                    _nextSessionParticipantId = 2;
             }
+            if (_peerSessionParticipantIds.ContainsValue(_nextSessionParticipantId))
+                return INVALID_PARTICIPANT_ID;
 
             participantId = _nextSessionParticipantId;
             _peerSessionParticipantIds[sender.m_SteamID] = participantId;
@@ -1241,6 +1251,8 @@ namespace CupheadOnline.Net
             {
                 _peerSessionParticipantIds.Remove(sender.m_SteamID);
                 ExtraParticipantTracker.RemoveParticipant(participantId);
+                ParticipantStatusTracker.Remove(participantId);
+                RemoteInputDriver.Reset(participantId);
             }
         }
 
@@ -1269,7 +1281,7 @@ namespace CupheadOnline.Net
             return false;
         }
 
-        void BroadcastToConnectedPeers(byte[] data, bool reliable, CSteamID excludePeer)
+        void BroadcastToConnectedPeers(byte[] data, bool reliable, CSteamID excludePeer, int length = -1)
         {
             if (!_steamReady || !_isHost)
                 return;
@@ -1282,50 +1294,14 @@ namespace CupheadOnline.Net
                  || entry.SteamId == excludePeer)
                     continue;
 
-                RawSendTo(entry.SteamId, data, reliable);
+                RawSendTo(entry.SteamId, data, reliable, length);
             }
         }
 
-        void RelayParticipantPlayerState(PlayerStatePacket pkt, CSteamID sender)
+        void Relay<T>(PacketType type, ref T pkt, bool reliable, CSteamID sender) where T : struct, IPacket
         {
-            _sendBuf.SetLength(0);
-            _sendBuf.Position = 0;
-            _sendWriter.Write((byte)PacketType.PlayerState);
-            pkt.Write(_sendWriter);
-            _sendWriter.Flush();
-
-            int len = (int)_sendBuf.Length;
-            var data = new byte[len];
-            Buffer.BlockCopy(_sendBuf.GetBuffer(), 0, data, 0, len);
-            BroadcastToConnectedPeers(data, reliable: false, excludePeer: sender);
-        }
-
-        void RelayParticipantWeaponEvent(WeaponEventPacket pkt, CSteamID sender)
-        {
-            _sendBuf.SetLength(0);
-            _sendBuf.Position = 0;
-            _sendWriter.Write((byte)PacketType.WeaponEvent);
-            pkt.Write(_sendWriter);
-            _sendWriter.Flush();
-
-            int len = (int)_sendBuf.Length;
-            var data = new byte[len];
-            Buffer.BlockCopy(_sendBuf.GetBuffer(), 0, data, 0, len);
-            BroadcastToConnectedPeers(data, reliable: true, excludePeer: sender);
-        }
-
-        void RelayParticipantPlayerStatus(PlayerStatusPacket pkt, CSteamID sender)
-        {
-            _sendBuf.SetLength(0);
-            _sendBuf.Position = 0;
-            _sendWriter.Write((byte)PacketType.PlayerStatus);
-            pkt.Write(_sendWriter);
-            _sendWriter.Flush();
-
-            int len = (int)_sendBuf.Length;
-            var data = new byte[len];
-            Buffer.BlockCopy(_sendBuf.GetBuffer(), 0, data, 0, len);
-            BroadcastToConnectedPeers(data, reliable: true, excludePeer: sender);
+            int length = Serialize(type, ref pkt);
+            BroadcastToConnectedPeers(_sendBuf.GetBuffer(), reliable, sender, length);
         }
 
         void HandleHostPlayerState(CSteamID sender, BinaryReader reader)
@@ -1350,7 +1326,7 @@ namespace CupheadOnline.Net
                 return;
 
             incoming.PlayerId = sessionParticipantId;
-            RelayParticipantPlayerState(incoming, sender);
+            Relay(PacketType.PlayerState, ref incoming, false, sender);
         }
 
         void HandleHostWeaponEvent(CSteamID sender, BinaryReader reader)
@@ -1371,7 +1347,7 @@ namespace CupheadOnline.Net
             if (ConnectedPeerCount <= 1)
                 return;
 
-            RelayParticipantWeaponEvent(incoming, sender);
+            Relay(PacketType.WeaponEvent, ref incoming, true, sender);
         }
 
         void HandleHostPlayerStatus(CSteamID sender, BinaryReader reader)
@@ -1387,13 +1363,13 @@ namespace CupheadOnline.Net
                 return;
 
             incoming.ParticipantId = sessionParticipantId;
-            ParticipantStatusTracker.Apply(incoming);
-            ParticipantStatusTracker.ApplyOwnerStats(incoming);
+            if (!ParticipantStatusTracker.Receive(incoming))
+                return;
 
             if (ConnectedPeerCount <= 1)
                 return;
 
-            RelayParticipantPlayerStatus(incoming, sender);
+            Relay(PacketType.PlayerStatus, ref incoming, true, sender);
         }
 
         void HandleHostReviveRequest(CSteamID sender, BinaryReader reader)
@@ -1410,14 +1386,21 @@ namespace CupheadOnline.Net
 
             ParticipantReviveController.ResolveHostReviveRequest(
                 sessionParticipantId,
-                new Vector2(incoming.PosX, incoming.PosY),
-                incoming.Tick,
+                incoming,
                 this);
         }
 
         void ProcessPacket(byte[] buf, int length, CSteamID sender)
         {
-            if (length == 0) return;
+            if (length == 0 || sender == CSteamID.Nil || _lobbyId == CSteamID.Nil)
+                return;
+            byte type = buf[0];
+            if (!_isHost && sender != _peerId)
+                return;
+            if (_isHost && (type == (byte)PacketType.Hello || !_hostPeers.ContainsKey(sender.m_SteamID))
+                && !IsLobbyMember(sender))
+                return;
+
             DateTime receivedAt = DateTime.UtcNow;
             if (_peerId == CSteamID.Nil || sender == _peerId || _state != NetState.Connected)
                 _lastReceive = receivedAt;
@@ -1427,12 +1410,10 @@ namespace CupheadOnline.Net
                 info.LastReceiveUtc = receivedAt;
             }
 
-            byte type = buf[0];
-
             // ── Handshake ─────────────────────────────────────────────────────
             if (type == (byte)PacketType.Hello)
             {
-                if (!_isHost)
+                if (!_isHost || !GetOrCreateHostPeer(sender).CanBegin)
                     return;
 
                 string peerVersion;
@@ -1474,6 +1455,8 @@ namespace CupheadOnline.Net
             }
             if (type == (byte)PacketType.VersionReject)
             {
+                if (_isHost || _state != NetState.WaitingWelcome)
+                    return;
                 var reject = new VersionRejectPacket();
                 try
                 {
@@ -1520,6 +1503,7 @@ namespace CupheadOnline.Net
             // ── Graceful disconnect ───────────────────────────────────────────
             if (type == (byte)PacketType.Disconnect)
             {
+                if (!_isHost) _autoReconnectSuppressed = true;
                 if (sender == _peerId)
                     HandleDisconnect(FriendName(sender) + " disconnected.");
                 else if (_isHost)
@@ -1528,59 +1512,40 @@ namespace CupheadOnline.Net
             }
 
             // ── Game packets — only accepted when fully connected ─────────────
-            if (_state != NetState.Connected) return;
-            if (_isHost)
-            {
-                if (!IsConnectedHostPeer(sender))
-                    return;
-
-                if (type == (byte)PacketType.PlayerState)
-                {
-                    using (var ms = new MemoryStream(buf, 1, length - 1, false))
-                    using (var r = new BinaryReader(ms))
-                        HandleHostPlayerState(sender, r);
-                    return;
-                }
-
-                if (type == (byte)PacketType.WeaponEvent)
-                {
-                    using (var ms = new MemoryStream(buf, 1, length - 1, false))
-                    using (var r = new BinaryReader(ms))
-                        HandleHostWeaponEvent(sender, r);
-                    return;
-                }
-
-                if (type == (byte)PacketType.PlayerStatus)
-                {
-                    using (var ms = new MemoryStream(buf, 1, length - 1, false))
-                    using (var r = new BinaryReader(ms))
-                        HandleHostPlayerStatus(sender, r);
-                    return;
-                }
-
-                if (type == (byte)PacketType.ReviveRequest)
-                {
-                    using (var ms = new MemoryStream(buf, 1, length - 1, false))
-                    using (var r = new BinaryReader(ms))
-                        HandleHostReviveRequest(sender, r);
-                    return;
-                }
-            }
-            else if (_peerId != CSteamID.Nil && sender != _peerId)
-            {
+            if (_state != NetState.Connected || (_isHost && !IsConnectedHostPeer(sender)))
                 return;
-            }
-
-            byte sourceParticipantId = INVALID_PARTICIPANT_ID;
-            if (_isHost)
-                sourceParticipantId = GetDispatchParticipantIdForHostPeer(sender);
 
             using (var ms = new MemoryStream(buf, 1, length - 1, false))
-            using (var r  = new BinaryReader(ms))
-                PacketDispatcher.Dispatch((PacketType)type, r, sourceParticipantId);
-        }
+            using (var r = new BinaryReader(ms))
+            {
+                var kind = (PacketType)type;
+                if (_isHost && !NetProtocol.AcceptGuestPacket(kind, sender == _peerId))
+                    return;
+                if (SceneLoader.CurrentlyLoading && NetProtocol.LiveFrame(kind))
+                    return;
+                if (!NetProtocol.AcceptHeader(r, kind, RngSync.CurrentSeed))
+                    return;
 
-        // ── Send helpers ──────────────────────────────────────────────────────
+                if (_isHost)
+                {
+                    switch (kind)
+                    {
+                        case PacketType.PlayerState: HandleHostPlayerState(sender, r); return;
+                        case PacketType.WeaponEvent: HandleHostWeaponEvent(sender, r); return;
+                        case PacketType.PlayerStatus: HandleHostPlayerStatus(sender, r); return;
+                        case PacketType.ReviveRequest: HandleHostReviveRequest(sender, r); return;
+                        case PacketType.DonationResult:
+                            var result = new DonationResultPacket();
+                            result.Read(r);
+                            ParticipantReviveController.OnDonationResult(GetDispatchParticipantIdForHostPeer(sender), result, this);
+                            return;
+                    }
+                }
+
+                byte source = _isHost ? GetDispatchParticipantIdForHostPeer(sender) : INVALID_PARTICIPANT_ID;
+                PacketDispatcher.Dispatch(kind, r, source);
+            }
+        }
 
         public void SendPlayerState (ref PlayerStatePacket  p) => Send(PacketType.PlayerState,  ref p, false);
         public void SendInputFrame  (ref InputFramePacket   p) => Send(PacketType.InputFrame,   ref p, false);
@@ -1589,6 +1554,7 @@ namespace CupheadOnline.Net
         public void SendDamageEvent (ref DamageEventPacket  p) => Send(PacketType.DamageEvent,  ref p, true);
         public void SendPlayerStatus(ref PlayerStatusPacket p) => Send(PacketType.PlayerStatus, ref p, true);
         public void SendReviveRequest(ref ReviveRequestPacket p) => Send(PacketType.ReviveRequest, ref p, true);
+        public void SendDonationResult(ref DonationResultPacket p) => Send(PacketType.DonationResult, ref p, true);
         public void SendReviveGrant(ref ReviveGrantPacket p) => Send(PacketType.ReviveGrant, ref p, true);
         public bool SendDamageEventForParticipant(byte participantId, float damage, byte source, uint tick)
         {
@@ -1597,7 +1563,7 @@ namespace CupheadOnline.Net
 
         public bool SendDamageEventForParticipant(byte participantId, float damage, float stoneTime, byte source, uint tick)
         {
-            if (!_steamReady || !_isHost || _state != NetState.Connected)
+            if (!_steamReady || !_isHost || _state != NetState.Connected || SceneLoader.CurrentlyLoading)
                 return false;
             if (damage <= 0f && stoneTime <= 0f)
                 return false;
@@ -1630,18 +1596,13 @@ namespace CupheadOnline.Net
             if (!_steamReady || !_isHost || _state != NetState.Connected)
                 return false;
 
-            if (participantId == (byte)PlayerId.PlayerOne)
-            {
-                Send(PacketType.ReviveGrant, ref pkt, true);
-                return true;
-            }
-
             CSteamID targetPeer;
-            if (!TryGetPeerForParticipant(participantId, out targetPeer))
+            if (participantId == (byte)PlayerId.PlayerOne ||
+                !TryGetPeerForParticipant(participantId, out targetPeer) || !IsConnectedHostPeer(targetPeer))
                 return false;
 
-            SendToPeer(PacketType.ReviveGrant, ref pkt, true, targetPeer);
-            return true;
+            int length = Serialize(PacketType.ReviveGrant, ref pkt);
+            return SteamNetworking.SendP2PPacket(targetPeer, _sendBuf.GetBuffer(), (uint)length, EP2PSend.k_EP2PSendReliable);
         }
         public void SendSceneReady  (ref SceneReadyPacket   p) => Send(PacketType.SceneReady,   ref p, true);
         public void SendLevelSync   (ref LevelSyncPacket    p) => Send(PacketType.LevelSync,    ref p, true);
@@ -1659,40 +1620,36 @@ namespace CupheadOnline.Net
         public void SendSessionSignal(ref SessionSignalPacket p) => Send(PacketType.SessionSignal, ref p, true);
         public void SendSessionStart(ref SessionStartPacket p) => Send(PacketType.SessionStart, ref p, true);
 
-        void Send<T>(PacketType type, ref T pkt, bool reliable) where T : struct, IPacket
+        // Steam takes a byte count. Reuse the stream's backing array instead of
+        // allocating and copying a new array for every enemy, input and motor tick.
+        int Serialize<T>(PacketType type, ref T pkt) where T : struct, IPacket
         {
-            if (!_steamReady) return;
-            if (_state != NetState.Connected && type != PacketType.SessionStart) return;
             _sendBuf.SetLength(0);
             _sendBuf.Position = 0;
-            _sendWriter.Write((byte)type);
+            NetProtocol.WriteHeader(_sendWriter, type, RngSync.CurrentSeed);
             pkt.Write(_sendWriter);
             _sendWriter.Flush();
-            int len  = (int)_sendBuf.Length;
-            var data = new byte[len];
-            Buffer.BlockCopy(_sendBuf.GetBuffer(), 0, data, 0, len);
+            return (int)_sendBuf.Length;
+        }
+
+        void Send<T>(PacketType type, ref T pkt, bool reliable) where T : struct, IPacket
+        {
+            if (SceneLoader.CurrentlyLoading && NetProtocol.LiveFrame(type)) return;
+            if (!_steamReady || (_state != NetState.Connected && type != PacketType.SessionStart))
+                return;
+            int length = Serialize(type, ref pkt);
             if (_isHost)
-                BroadcastToConnectedPeers(data, reliable, CSteamID.Nil);
+                BroadcastToConnectedPeers(_sendBuf.GetBuffer(), reliable, CSteamID.Nil, length);
             else
-                RawSend(data, reliable);
+                RawSendTo(_peerId, _sendBuf.GetBuffer(), reliable, length);
         }
 
         void SendToPeer<T>(PacketType type, ref T pkt, bool reliable, CSteamID target) where T : struct, IPacket
         {
-            if (!_steamReady || target == CSteamID.Nil)
+            if (!_steamReady || target == CSteamID.Nil || (_state != NetState.Connected && type != PacketType.SessionStart))
                 return;
-            if (_state != NetState.Connected && type != PacketType.SessionStart)
-                return;
-
-            _sendBuf.SetLength(0);
-            _sendBuf.Position = 0;
-            _sendWriter.Write((byte)type);
-            pkt.Write(_sendWriter);
-            _sendWriter.Flush();
-            int len = (int)_sendBuf.Length;
-            var data = new byte[len];
-            Buffer.BlockCopy(_sendBuf.GetBuffer(), 0, data, 0, len);
-            RawSendTo(target, data, reliable);
+            int length = Serialize(type, ref pkt);
+            RawSendTo(target, _sendBuf.GetBuffer(), reliable, length);
         }
 
         void RawSend(byte[] data, bool reliable)
@@ -1700,18 +1657,20 @@ namespace CupheadOnline.Net
             RawSendTo(_peerId, data, reliable);
         }
 
-        void RawSendTo(CSteamID target, byte[] data, bool reliable)
+        void RawSendTo(CSteamID target, byte[] data, bool reliable, int length = -1)
         {
             if (!_steamReady) return;
             if (target == CSteamID.Nil) return;
             var mode = reliable ? EP2PSend.k_EP2PSendReliable : EP2PSend.k_EP2PSendUnreliable;
-            SteamNetworking.SendP2PPacket(target, data, (uint)data.Length, mode);
+            SteamNetworking.SendP2PPacket(target, data, (uint)(length < 0 ? data.Length : length), mode);
         }
 
         // ── Shutdown ──────────────────────────────────────────────────────────
 
         public void Shutdown()
         {
+            _crLobbyCreated?.Cancel();
+            _crLobbyEntered?.Cancel();
             bool hadState = _state != NetState.Idle
                          || _peerId != CSteamID.Nil
                          || _lobbyId != CSteamID.Nil;
@@ -1810,7 +1769,7 @@ namespace CupheadOnline.Net
             return true;
         }
 
-        /// <summary>[type, protocol, version-string] — both handshake messages carry build identity.</summary>
+        /// <summary>[type, protocol, version-string, damage mode] — both handshake messages carry build identity.</summary>
         byte[] BuildHandshakePayload(PacketType type)
         {
             _sendBuf.SetLength(0);
@@ -1818,6 +1777,7 @@ namespace CupheadOnline.Net
             _sendWriter.Write((byte)type);
             _sendWriter.Write(NetProtocol.PROTOCOL);
             _sendWriter.Write(PluginInfo.VERSION);
+            _sendWriter.Write(Plugin.LatencyFriendlyDamage);
             _sendWriter.Flush();
             int len = (int)_sendBuf.Length;
             var data = new byte[len];
@@ -1841,6 +1801,7 @@ namespace CupheadOnline.Net
             }
 
             byte peerProtocol;
+            bool peerOwnsDamage;
             try
             {
                 using (var ms = new MemoryStream(buf, 1, length - 1, false))
@@ -1848,6 +1809,7 @@ namespace CupheadOnline.Net
                 {
                     peerProtocol = r.ReadByte();
                     peerVersion = r.ReadString();
+                    peerOwnsDamage = peerProtocol == NetProtocol.PROTOCOL && r.ReadBoolean();
                 }
             }
             catch
@@ -1856,13 +1818,18 @@ namespace CupheadOnline.Net
                 return false;
             }
 
-            if (peerProtocol != NetProtocol.PROTOCOL)
+            if (peerProtocol != NetProtocol.PROTOCOL || peerVersion != PluginInfo.VERSION)
             {
-                failReason = "Version mismatch: you have v" + PluginInfo.VERSION
-                    + ", they have v" + peerVersion + ". Both players need the same build.";
+                failReason = "Version mismatch: v" + PluginInfo.VERSION + " (protocol " + NetProtocol.PROTOCOL
+                    + ") and v" + peerVersion + " (protocol " + peerProtocol + "). Install the same build on both PCs.";
                 return false;
             }
 
+            if (peerOwnsDamage != Plugin.LatencyFriendlyDamage)
+            {
+                failReason = "Damage settings differ. Set Networking / LatencyFriendlyDamage to the same value on both PCs.";
+                return false;
+            }
             return true;
         }
 
@@ -2111,7 +2078,6 @@ namespace CupheadOnline.Net
                 info = new HostPeerInfo
                 {
                     SteamId = id,
-                    Stage = HostPeerStage.Lobby,
                     LastReceiveUtc = DateTime.UtcNow,
                     StageEnteredTime = Time.realtimeSinceStartup,
                     CachedName = FriendName(id),
@@ -2129,11 +2095,8 @@ namespace CupheadOnline.Net
         void UpdateHostPeerStage(CSteamID id, HostPeerStage stage)
         {
             var info = GetOrCreateHostPeer(id);
-            if (info.Stage != stage)
-            {
-                info.Stage = stage;
+            if (info.Transition(stage))
                 info.StageEnteredTime = Time.realtimeSinceStartup;
-            }
             info.LastReceiveUtc = DateTime.UtcNow;
             info.CachedName = FriendName(id);
         }
@@ -2163,31 +2126,11 @@ namespace CupheadOnline.Net
                     continue;
 
                 liveMembers.Add(member.m_SteamID);
+                // The session-wide UI can still say WaitingReady while the
+                // individual peer has finished its handshake. A roster refresh
+                // updates membership and names only.
                 var info = GetOrCreateHostPeer(member);
                 info.CachedName = FriendName(member);
-                if (member == _peerId)
-                {
-                    switch (_state)
-                    {
-                        case NetState.WaitingHello:
-                            info.Stage = HostPeerStage.WaitingHello;
-                            break;
-                        case NetState.WaitingReady:
-                            info.Stage = HostPeerStage.WaitingReady;
-                            break;
-                        case NetState.Connected:
-                            info.Stage = HostPeerStage.Connected;
-                            break;
-                        default:
-                            if (info.Stage != HostPeerStage.Connected)
-                                info.Stage = HostPeerStage.Lobby;
-                            break;
-                    }
-                }
-                else if (info.Stage != HostPeerStage.Connected)
-                {
-                    info.Stage = HostPeerStage.Lobby;
-                }
             }
 
             PublishLobbyParticipantSlot((byte)PlayerId.PlayerOne, localId, publishedParticipants);

@@ -31,6 +31,8 @@ namespace CupheadOnline.Sync
     public static class InputDeviceSwitcher
     {
         static readonly FieldInfo PlayerSlotsField = AccessTools.Field(typeof(PlayerManager), "playerSlots");
+        static FieldInfo _joinState;
+        static object _joined;
         static string _loggedScene = string.Empty;
 
         /// <summary>Prefix of PlayerManager.Update.</summary>
@@ -54,13 +56,17 @@ namespace CupheadOnline.Sync
                     return;
                 }
 
-                // Offline: only Player One on the keyboard, solo, past the title screen.
+                // A controller can also have been the first device at the title.
+                // Restore keyboard access in solo mode, leaving couch co-op alone.
                 if (PlayerManager.Multiplayer || !IsJoined(0))
                     return;
                 var playerOne = PlayerManager.GetPlayerInput(PlayerId.PlayerOne);
-                if (playerOne == null || playerOne.controllers.joystickCount > 0)
+                if (playerOne == null)
                     return;
-                AdoptPressedController(PlayerId.PlayerOne, updateSlot: true);
+                if (!playerOne.controllers.hasKeyboard)
+                    playerOne.controllers.hasKeyboard = true;
+                if (playerOne.controllers.joystickCount == 0)
+                    AdoptPressedController(PlayerId.PlayerOne, updateSlot: true);
             }
             catch (Exception ex)
             {
@@ -137,8 +143,13 @@ namespace CupheadOnline.Sync
             var slot = Slot(index);
             if (slot == null)
                 return false;
-            var field = AccessTools.Field(slot.GetType(), "joinState");
-            return field != null && field.GetValue(slot).ToString() == "Joined";
+            if (_joinState == null)
+            {
+                _joinState = AccessTools.Field(slot.GetType(), "joinState");
+                if (_joinState == null) return false;
+                _joined = Enum.Parse(_joinState.FieldType, "Joined");
+            }
+            return Equals(_joinState.GetValue(slot), _joined);
         }
 
         /// <summary>

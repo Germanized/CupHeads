@@ -29,7 +29,7 @@ namespace CupheadOnline.Sync
 
         public static void Apply(LobbySyncPacket pkt)
         {
-            if (!ShouldAccept(pkt.PlayerId))
+            if (!ShouldAccept(pkt.PlayerId) || !SaveMirror.EnsureGuestSnapshot())
                 return;
 
             _pending = pkt;

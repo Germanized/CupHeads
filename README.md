@@ -1,21 +1,30 @@
 # CupHeads
 
-Steam P2P multiplayer mod project for Cuphead, built with BepInEx, Harmony, Steamworks P2P, and an Electron-based installer project.
+Steam P2P multiplayer mod for Cuphead, built with BepInEx, Harmony and Steamworks P2P. A portable Windows installer checks the game and installs the mod.
 
 This repository is intended to provide the source code, build scripts, documentation, and development notes for the CupHeads project.
 
 ## Repository contents
 
 * `CupheadOnline/` - the BepInEx + Harmony mod source
-* `CupheadInstaller/` - the Electron installer application source
+* `CupheadInstaller/` - the Windows WebView2 installer, shared renderer and optional Electron build
 * `build.ps1` - root build script for producing local build artifacts
 * `tools/audit-hooks.ps1` - Harmony hook audit that verifies every patch target against the game code
 
 ## Version compatibility
 
-Both players must run the same CupHeads version.
+Both players need CupHeads **1.7.0**, protocol **6**, and matching `Networking.LatencyFriendlyDamage` settings. The default is enabled. Update both PCs together, including any earlier 1.7.0 preview that used protocol 5.
 
-Since v1.4.0 the connection handshake carries the mod version and a wire-protocol number (v1.5.1 uses protocol 4). If the builds do not match, the connection is refused with a clear message telling both players which versions they have, instead of silently desyncing. Older pre-1.4.0 builds are detected and refused the same way.
+### Install or update
+
+1. Close Cuphead and run the portable `CupHeads.exe` on each Windows PC.
+2. Check the detected Steam folder. Click its path or choose **Settings → Change game folder** to select a different library.
+3. Select **Install CupHeads**, **Update to v1.7.0**, or **Repair installation**. Setup checks the game architecture, keeps a working loader, and verifies the new DLL before completing.
+4. Select **Launch Cuphead** and open **Multiplayer** at the title screen.
+
+The circular arrow rechecks files without changing them. **Settings → Reinstall CupHeads** refreshes a matching installation. The Windows build bundles both Windows architectures of BepInEx 5 and checks the selected archive's SHA-256 digest before extraction. A failed file update triggers rollback.
+
+The palette button switches between four dark themes. Open [the renderer](CupheadInstaller/renderer/index.html) locally in a browser to try the simulated preview. See the [design notes](design/installer/PLAN.md).
 
 ## Features
 
@@ -53,7 +62,7 @@ Since v1.4.0 the connection handshake carries the mod version and a wire-protoco
 * Defensive weapon-prefab fallback guards for stale or invalid remote weapon IDs
 * Connection tag that stays out of the way: it shows your partner and ping as each level starts, carries short messages (partner paused, chose Retry, joined), and only stays up while the connection is laggy, a sync problem is being fixed, or your partner disconnects
 * Session card beside the pause menu (who you're playing with, connection, and any problem); `F8` keeps it up while unpaused
-* Optional boss health bars during battle levels
+* A fight-wide boss health bar with phase markers drawn from the game’s own timeline
 * Battle Assist HUD with fight timer, deaths, retries, parries, and optional boss HP multiplier readout
 * QoL hotkeys:
 
@@ -88,7 +97,8 @@ Since v1.4.0 the connection handshake carries the mod version and a wire-protoco
 * Lets a knocked-out player steer their revive ghost sideways while waiting for a parry-revive
 * In-game mod health warning on menu scenes if any Harmony hook failed to apply
 * Runtime player color swatches with in-game tinting
-* Dedicated credits screen
+* The Germanized badge in the upper right of the main menu opens the creator credits. The Credits menu item works with a keyboard or pad. Set `UI.ShowCreditsMenu` to false to hide both.
+* Move the mouse to use the glove cursor on the main menu, in Credits and in the multiplayer lobby. Click a row to select it. Right-click to go back. The keyboard and controller still work while the pointer is parked.
 * Clipboard helpers for lobby codes and bug reports
 * Retry and reconnect guidance when Steam sessions fail
 * Toggleable gameplay HUD features through the BepInEx config
@@ -115,12 +125,10 @@ CupHeads adds online co-op support and experimental extra-participant support, b
 
 ## Requirements
 
-* Windows 10 or later
-* Cuphead installed through Steam
-* .NET SDK for building the mod
-* Node.js and npm for building the installer project
-* BepInEx 5
-* A legitimate Steam copy of Cuphead
+* 64-bit Windows 10 or later with .NET Framework 4.8 and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download) for the default installer
+* Cuphead installed through Steam. Setup includes BepInEx 5.
+* .NET SDK for building the mod and Windows installer
+* Node.js 22.16 or later and npm for the optional Electron build
 
 ## Building from source
 
@@ -136,7 +144,7 @@ dotnet build .\CupheadOnline\CupheadOnline.csproj -c Release
 powershell -ExecutionPolicy Bypass -File .\tools\audit-hooks.ps1
 ```
 
-This verifies every Harmony patch target and reflected member name in the mod source against the decompiled game code, and fails if any hook no longer exists. `build.ps1` runs it automatically before building, so a game update or a typo breaks the build instead of shipping a silently half-working mod.
+The audit checks Harmony targets against the local game source and reports reflected member names for review. The build runs it automatically. Matching names alone cannot confirm runtime behavior.
 
 ### Build the full local package
 
@@ -144,13 +152,24 @@ This verifies every Harmony patch target and reflected member name in the mod so
 .\build.ps1 -Release
 ```
 
-This produces local build artifacts under the project output folders.
+By default the build also installs the plugin locally. Add `-NoDeploy` to produce `dist/CupHeads.exe` and `dist/CupheadOnline.dll` without changing the game directory.
 
-### Build the installer project manually
+### Check multiplayer behavior
+
+Run `dotnet run --project tools/SyncTests` with the .NET 10 SDK. The harness compiles production networking and gameplay code with small substitutes for Unity, game data and Steam. It exercises loss, reordering, retries, both damage modes, the ready gate, pause handling and guest save restoration. See [the multiplayer test plan](tools/PLAYTEST.md) for checks that need two running games.
+
+### Check the Windows installer
+
+After staging the assets with `./build.ps1 -Release -NoDeploy`, run `dotnet run --project tools/InstallerTests -c Release`. The tests use temporary game directories for both architectures and cover install, repair, legacy cleanup and rollback.
+
+### Build the optional Electron installer
+
+Use `./build.ps1 -Release -NoDeploy -Electron` to bundle a separate browser runtime for machines without WebView2. Both builds use the same renderer. To run the Electron tests and repackage already staged assets, use the following commands.
 
 ```powershell
 cd .\CupheadInstaller
-npm install
+npm ci
+npm test
 npm run dist
 ```
 
@@ -297,18 +316,18 @@ BepInEx/config/com.cupheadonline.mod.cfg
 * BepInEx 5
 * Harmony 2
 * Steamworks P2P
-* Electron
-* Node.js
+* Windows Forms and Microsoft Edge WebView2
+* Electron and Node.js for the optional installer
 * PowerShell build scripts
 
 ## Credits
 
 * Germanized and Sh0kr for the mod
-* Made for Daniel
-* Special thanks to Internallinked
+* Made for Daniel. 'Cause me and him wanna play.
+* Internallinked (former developer)
 * BepInEx for the mod framework
 * Harmony for patching
-* Electron for the installer shell
+* Microsoft Edge WebView2 and Electron for the installer shells
 
 ## Disclaimer
 

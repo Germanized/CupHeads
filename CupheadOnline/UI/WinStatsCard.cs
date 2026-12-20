@@ -21,6 +21,10 @@ namespace CupheadOnline.UI
         static Text _remoteName;
         static Text _remoteStats;
         static bool _visible;
+        static bool _preview;
+        static float _waitingSince;
+        static int _waitingStep;
+        static readonly string[] Waiting = { "Waiting", "Waiting.", "Waiting..", "Waiting..." };
 
         static StatsReportPacket? _remoteReport;
 
@@ -31,11 +35,13 @@ namespace CupheadOnline.UI
             if (!isWinScene)
             {
                 Hide();
-                _remoteReport = null;
+                // A faster peer may already have sent totals while we are
+                // passing through the loading helper on the way to scene_win.
+                if (sceneName != "scene_load_helper") _remoteReport = null;
                 return;
             }
 
-            if (!Plugin.EnableWinStatsCard || !MultiplayerSession.IsActive
+            if (!MultiplayerSession.IsActive
              || Plugin.Net == null || !Plugin.Net.IsConnected)
                 return;
 
@@ -48,11 +54,13 @@ namespace CupheadOnline.UI
                 Retries = ClampStat(SessionSync.LocalRetries),
             };
             Plugin.Net.SendStatsReport(ref pkt);
-            Show();
+            // Hiding a local panel must not strand the other player's panel.
+            if (Plugin.EnableWinStatsCard) Show();
         }
 
         public static void OnRemoteStats(StatsReportPacket pkt)
         {
+            if (!MultiplayerSession.IsActive || pkt.ParticipantId != (byte)MultiplayerSession.RemoteId) return;
             _remoteReport = pkt;
             if (_visible)
                 RefreshColumns();
@@ -63,13 +71,21 @@ namespace CupheadOnline.UI
             if (!_visible || _root == null)
                 return;
 
+            if (!_preview && (!MultiplayerSession.IsActive || Plugin.Net == null || !Plugin.Net.IsConnected))
+            {
+                Hide();
+                _remoteReport = null;
+                return;
+            }
             NativeUiKit.ApplyCard(_card, false);
-            RefreshColumns();
+            if (!_remoteReport.HasValue) UpdateWaitingText();
         }
 
         public static void Hide()
         {
             _visible = false;
+            if (_preview) _remoteReport = null;
+            _preview = false;
             if (_group != null)
                 _group.alpha = 0f;
         }
@@ -77,6 +93,7 @@ namespace CupheadOnline.UI
         /// <summary>UiPreview: the card with sample partner numbers.</summary>
         public static void ShowPreview()
         {
+            _preview = true;
             _remoteReport = new StatsReportPacket { ParticipantId = 1, Deaths = 2, Parries = 5, Retries = 1 };
             Show();
         }
@@ -84,6 +101,8 @@ namespace CupheadOnline.UI
         static void Show()
         {
             EnsureUi();
+            _waitingSince = Time.unscaledTime;
+            _waitingStep = -1;
             _visible = true;
             if (_group != null)
                 _group.alpha = 1f;
@@ -113,10 +132,18 @@ namespace CupheadOnline.UI
                 }
                 else
                 {
-                    int n = Mathf.FloorToInt(Time.unscaledTime / 0.4f) % 4;
-                    _remoteStats.text = "waiting" + new string('.', n);
+                    UpdateWaitingText();
                 }
             }
+        }
+
+        static void UpdateWaitingText()
+        {
+            float elapsed = Time.unscaledTime - _waitingSince;
+            int step = elapsed >= 5f ? Waiting.Length : Mathf.FloorToInt(elapsed / .4f) % Waiting.Length;
+            if (_waitingStep == step) return;
+            _waitingStep = step;
+            _remoteStats.text = step == Waiting.Length ? "No report" : Waiting[step];
         }
 
         static void EnsureUi()
@@ -140,7 +167,7 @@ namespace CupheadOnline.UI
             var title = NativeUiKit.MakeText(_card.gameObject, "Title", FontRole.Vogue, 30, NativeUiKit.Ink,
                 TextAnchor.MiddleCenter, Vector2.zero, new Vector2(390f, 38f));
             NativeUiKit.TopAnchor(title.rectTransform, 0f, 26f);
-            title.text = "TEAM RESULTS";
+            title.text = "SESSION TOTALS";
 
             _localName = Column(-98f, 76f, FontRole.Vogue, 22, NativeUiKit.Red);
             _localStats = Column(-98f, 108f, FontRole.Memphis, 20, NativeUiKit.Ink);

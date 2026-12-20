@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.7.0 - Local release candidate
+
+Protocol 6 requires both players to update, including users of the protocol 5 preview. Keep the same damage setting on both PCs.
+
+- Preserve the completed handshake across lobby refreshes. Limit shared menu actions and slot changes to the primary guest.
+- Wait for the donor to confirm that a heart was spent. A hit that leaves the donor at one HP cancels the donation.
+- Queue a fast retry until the guest can load it. Keep late pause messages, results and recovery samples out of the next attempt.
+- Restore host results after reconnecting on the defeat or victory screen. Preserve the guest's original slots and wait until the shop closes before applying mirrored dialogue.
+
+- Send reliable health after the native hit, correct missed deaths and revives on ground and plane stages, and reject duplicate or stale owner updates.
+- Route heart donations through the host. Parry requests identify the exact ghost and repeated requests wait for a live status before spending another heart.
+- Use the scene seed to reject old input, combat and level signals after a retry. Clear movement corrections on revival and stale button counters after a stall.
+- Confirm wins and losses on the host. A delayed knockout requests recovery, and the recovery bundle repeats the confirmed result.
+- Check the sender, handshake stage, lobby and version before accepting session messages. Reuse the outgoing packet buffer and skip extra-player collision scans in normal co-op.
+- Rebuild Battle Assist and boss health using the native timer, timeline and menu typefaces. One health bar shows the whole encounter, including phase marks when available. Individual enemy bars have been retired.
+- Replace the installer wizard with a resizable dark window. Add four color themes, keyboard navigation, offline fonts, file checks, repair planning and rollback.
+- Use Windows WebView2 for the compact installer. Keep Electron as an optional build. Add clear glass controls for rechecking files, opening Settings and running the primary action.
+- Add a creator badge and printed Credits card. Enable mouse selection in the main menu and lobby, and restore keyboard access in controller-first solo sessions.
+- Send result totals even when the local card is hidden. Stop rebuilding the same text every frame and show a missing report after five seconds.
+- Pin installer dependencies and add automated multiplayer and installer checks.
+
 ## v1.6.2 - 2026-10-15
 
 A small follow-up. Wire protocol is still 4, so 1.6.2 plays with 1.5.x and 1.6.x.

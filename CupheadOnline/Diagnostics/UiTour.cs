@@ -59,7 +59,8 @@ namespace CupheadOnline.Diagnostics
         /// <summary>Either developer run mode (both skip the intro video).</summary>
         public static bool AnyActive => Active || PressTestActive;
 
-        static string OutDir => Path.Combine(BepInEx.Paths.BepInExRootPath, "CupHeadsUiTour");
+        static readonly string OutDir = Path.Combine(Path.Combine(BepInEx.Paths.BepInExRootPath,
+            "CupHeadsUiTour"), DateTime.Now.ToString("yyyyMMdd-HHmmss"));
 
         public static void MaybeBegin(MonoBehaviour host)
         {
@@ -75,12 +76,11 @@ namespace CupheadOnline.Diagnostics
 
             Application.runInBackground = true;
             AudioListener.volume = 0f;
+            ReadDisplayToRestore();
             KeepSmallWindow();
             SceneManager.sceneLoaded += (scene, mode) => KeepSmallWindow();
             try
             {
-                if (Directory.Exists(OutDir))
-                    Directory.Delete(OutDir, true);
                 Directory.CreateDirectory(OutDir);
             }
             catch (Exception ex)
@@ -105,6 +105,25 @@ namespace CupheadOnline.Diagnostics
 
             yield return Shot(++shot, "main-menu");
 
+            if (Plugin.ShowCreditsMenu)
+            {
+                if (MpMenuState.Pointer != null)
+                {
+                    MpMenuState.Pointer.TourHover = true;
+                    yield return Pause(.3f);
+                    yield return Shot(++shot, "cursor");
+                    MpMenuState.Pointer.TourHover = false;
+                }
+                MpMenuState.Pointer?.TourClickCreator();
+                yield return WaitFor(() => CreditsState.InCredits, 3f, "creator badge click");
+                yield return Pause(.6f);
+                yield return Shot(++shot, "creator-credits");
+                MpMenuState.Pointer?.TourClick(MpMenuState.CreditsBack);
+                yield return WaitFor(() => !CreditsState.InCredits, 3f, "credits back click");
+                SlotSelectUpdatePatch.TourExitCredits();
+                yield return Pause(.4f);
+            }
+
             ShortcutsCard.Toggle();
             yield return Pause(0.8f);
             yield return Shot(++shot, "shortcuts-card");
@@ -112,6 +131,8 @@ namespace CupheadOnline.Diagnostics
             yield return Pause(0.6f);
 
             // ── Lobby, live then each phase with sample data ─────────────────
+            MpMenuState.Pointer?.TourClickLobby();
+            yield return WaitFor(() => MpMenuState.InMpMenu, 3f, "multiplayer menu click");
             if (SlotSelectUpdatePatch.TourOpenLobby())
             {
                 yield return Pause(1.2f);
@@ -124,6 +145,10 @@ namespace CupheadOnline.Diagnostics
                     yield return Shot(++shot, "lobby-" + SlotSelectUpdatePatch.TourPhaseName(phase));
                 }
 
+                SlotSelectUpdatePatch.TourPreviewPhase(1);
+                yield return Pause(.5f);
+                SlotSelectUpdatePatch.TourClickBack();
+                yield return WaitFor(() => !MpMenuState.InMpMenu, 3f, "lobby back click");
                 SlotSelectUpdatePatch.TourCloseLobby();
                 yield return Pause(0.8f);
             }
@@ -154,7 +179,7 @@ namespace CupheadOnline.Diagnostics
                 Plugin.Log.LogInfo("[UiTour] No spare controller to hand over.");
             }
             Plugin.Log.LogInfo("[UiTour] Done: " + shot + " screenshot(s) in " + OutDir + ". Quitting.");
-            yield return Pause(1f);
+            yield return RestoreDisplay();
             Application.Quit();
         }
 
@@ -210,6 +235,54 @@ namespace CupheadOnline.Diagnostics
             Application.Quit();
         }
 
+        // The player's own display mode, to put back before quitting. Unity
+        // saves the window mode it exits in, so restoring it from inside the
+        // game is what makes the next normal launch fullscreen again (editing
+        // the saved registry values afterwards was not enough).
+        static int _restoreWidth, _restoreHeight;
+        static bool _restoreFullScreen, _hasRestore;
+
+        /// <summary>
+        /// The tour runner writes "width height fullscreen" (e.g. "2560 1440 1")
+        /// into the flag file; without it, the mode the game started in is used.
+        /// </summary>
+        static void ReadDisplayToRestore()
+        {
+            _restoreWidth = Screen.width;
+            _restoreHeight = Screen.height;
+            _restoreFullScreen = Screen.fullScreen;
+            _hasRestore = true;
+            try
+            {
+                string[] parts = File.ReadAllText(Path.Combine(BepInEx.Paths.ConfigPath, "cupheads-uitour.flag"))
+                    .Split(new[] { ' ', '\r', '\n', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                int w, h, fs;
+                if (parts.Length >= 3 && int.TryParse(parts[0], out w) && int.TryParse(parts[1], out h) && int.TryParse(parts[2], out fs)
+                    && w >= 320 && h >= 240)
+                {
+                    _restoreWidth = w;
+                    _restoreHeight = h;
+                    _restoreFullScreen = fs != 0;
+                }
+            }
+            catch { }
+            Plugin.Log.LogInfo("[UiTour] Will restore the display to " + _restoreWidth + "x" + _restoreHeight
+                + (_restoreFullScreen ? " fullscreen" : " windowed") + " before quitting.");
+        }
+
+        static IEnumerator RestoreDisplay()
+        {
+            if (!_hasRestore)
+                yield break;
+            _restoring = true;
+            Screen.SetResolution(_restoreWidth, _restoreHeight, _restoreFullScreen);
+            yield return new WaitForSecondsRealtime(1.5f);
+            Plugin.Log.LogInfo("[UiTour] Display restored to " + Screen.width + "x" + Screen.height
+                + (Screen.fullScreen ? " fullscreen." : " windowed."));
+        }
+
+        static bool _restoring;
+
         /// <summary>
         /// A small window that the runner keeps off-screen. (Unity remembers
         /// this mode on exit; the tour runner restores the player's display
@@ -217,6 +290,8 @@ namespace CupheadOnline.Diagnostics
         /// </summary>
         static void KeepSmallWindow()
         {
+            if (_restoring)
+                return;
             if (Screen.fullScreen || Screen.width != 1280 || Screen.height != 720)
                 Screen.SetResolution(1280, 720, false);
         }

@@ -40,7 +40,7 @@ namespace CupheadOnline.Sync
         static ushort _nextTransferId = 1;
 
         // ── Guest ────────────────────────────────────────────────────────────
-        static string[] _originalSlots;
+        static PlayerData[] _originalSlots;
         static string _originalDialoguer;
         static int _originalSaveIndex;
         static bool _hasOriginals;
@@ -62,7 +62,7 @@ namespace CupheadOnline.Sync
         public static bool IsGuestMirroring => MirroredSlot >= 0 && GuestSession;
 
         /// <summary>Guests never write their own save while connected.</summary>
-        public static bool BlockLocalDiskSaves => GuestSession && _hasOriginals;
+        public static bool BlockLocalDiskSaves => GuestSession;
 
         static bool GuestSession => MultiplayerSession.IsClient && !LocalDevSession.IsActive;
 
@@ -100,7 +100,7 @@ namespace CupheadOnline.Sync
             if (_pendingMirror != null)
                 TryApplyPending(force: false);
 
-            if (_pendingDialoguer != null && Map.Current == null && !SceneLoader.CurrentlyLoading)
+            if (_pendingMirror == null && _pendingDialoguer != null && Map.Current == null && !SceneLoader.CurrentlyLoading)
                 ApplyPendingDialoguer();
         }
 
@@ -141,7 +141,7 @@ namespace CupheadOnline.Sync
 
             int chunkSize = SaveMirrorChunkPacket.MaxChunkBytes;
             int chunkCount = Math.Max(1, (payload.Length + chunkSize - 1) / chunkSize);
-            if (chunkCount > MaxChunks)
+            if (chunkCount > MaxChunks || payload.Length > MaxTransferBytes)
             {
                 Plugin.Log.LogWarning("[SaveMirror] Save is too large to mirror (" + payload.Length + " bytes).");
                 return;
@@ -183,14 +183,16 @@ namespace CupheadOnline.Sync
         {
             if (!GuestSession)
                 return;
-            if (pkt.Slot > 2 || pkt.ChunkCount == 0 || pkt.ChunkCount > MaxChunks
-             || pkt.ChunkIndex >= pkt.ChunkCount || pkt.TotalBytes <= 0 || pkt.TotalBytes > MaxTransferBytes)
+            if (!pkt.HasValidLayout(MaxTransferBytes, MaxChunks))
             {
                 Plugin.Log.LogWarning("[SaveMirror] Ignored malformed save chunk.");
                 return;
             }
 
-            if (_incomingChunks == null || pkt.TransferId != _incomingTransferId)
+            if (_incomingTransferId != 0 && pkt.TransferId != _incomingTransferId
+                && unchecked((short)(pkt.TransferId - _incomingTransferId)) <= 0)
+                return;
+            if (pkt.TransferId != _incomingTransferId)
             {
                 _incomingTransferId = pkt.TransferId;
                 _incomingSlot = pkt.Slot;
@@ -199,10 +201,11 @@ namespace CupheadOnline.Sync
                 _incomingReceived = 0;
             }
 
-            if (pkt.ChunkCount != _incomingChunks.Length || _incomingChunks[pkt.ChunkIndex] != null)
+            if (_incomingChunks == null || pkt.Slot != _incomingSlot || pkt.TotalBytes != _incomingTotal
+                || pkt.ChunkCount != _incomingChunks.Length || _incomingChunks[pkt.ChunkIndex] != null)
                 return;
 
-            _incomingChunks[pkt.ChunkIndex] = pkt.Data ?? new byte[0];
+            _incomingChunks[pkt.ChunkIndex] = pkt.Data;
             _incomingReceived++;
             if (_incomingReceived < _incomingChunks.Length)
                 return;
@@ -245,8 +248,7 @@ namespace CupheadOnline.Sync
 
             _pendingMirror = mirror;
             _pendingSlot = slot;
-            if (!string.IsNullOrEmpty(dialoguer))
-                _pendingDialoguer = dialoguer;
+            _pendingDialoguer = string.IsNullOrEmpty(dialoguer) ? null : dialoguer;
 
             TryApplyPending(force: false);
         }
@@ -259,7 +261,7 @@ namespace CupheadOnline.Sync
 
             if (_pendingMirror != null)
                 TryApplyPending(force: true);
-            if (_pendingDialoguer != null)
+            if (_pendingMirror == null && _pendingDialoguer != null)
                 ApplyPendingDialoguer();
         }
 
@@ -283,8 +285,14 @@ namespace CupheadOnline.Sync
             if (files == null || _pendingSlot < 0 || _pendingSlot >= files.Length)
                 return;
 
-            if (!_hasOriginals)
-                SnapshotOriginals();
+            if (!EnsureGuestSnapshot()) return;
+            if (SessionSync.HasTrackedSave && _pendingSlot != SessionSync.TrackedSaveSlot)
+            {
+                _pendingMirror = null;
+                _pendingDialoguer = null;
+                _pendingSlot = -1;
+                return;
+            }
 
             var previous = files[_pendingSlot];
             KeepLocalLoadout(previous, _pendingMirror);
@@ -360,17 +368,30 @@ namespace CupheadOnline.Sync
             catch (Exception ex) { Plugin.LogVerbose("[SaveMirror] Dialogue state not applied: " + ex.Message); }
         }
 
-        static void SnapshotOriginals()
+        internal static bool EnsureGuestSnapshot()
         {
+            if (!GuestSession || _hasOriginals) return true;
+            if (!PlayerData.Initialized) return false;
             var files = GetSaveFiles();
-            if (files == null)
-                return;
+            if (files == null || files.Length == 0) return false;
 
-            _originalSlots = new string[files.Length];
-            for (int i = 0; i < files.Length; i++)
+            // Verify the entire round trip before changing any slot. A real
+            // empty slot must be restored to null, even if the host used it.
+            try
             {
-                try { _originalSlots[i] = files[i] != null ? JsonUtility.ToJson(files[i]) : null; }
-                catch { _originalSlots[i] = null; }
+                var snapshot = new PlayerData[files.Length];
+                for (int i = 0; i < files.Length; i++)
+                {
+                    if (files[i] == null) continue;
+                    snapshot[i] = JsonUtility.FromJson<PlayerData>(JsonUtility.ToJson(files[i]));
+                    if (snapshot[i] == null) throw new IOException("Empty save snapshot.");
+                }
+                _originalSlots = snapshot;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("[SaveMirror] Guest save kept unchanged: " + ex.Message);
+                return false;
             }
 
             try { _originalDialoguer = Dialoguer.GetGlobalVariablesState(); }
@@ -378,30 +399,14 @@ namespace CupheadOnline.Sync
 
             _originalSaveIndex = PlayerData.CurrentSaveFileIndex;
             _hasOriginals = true;
+            return true;
         }
 
         static void RestoreOriginals()
         {
             var files = GetSaveFiles();
             if (files != null && _originalSlots != null)
-            {
-                for (int i = 0; i < files.Length && i < _originalSlots.Length; i++)
-                {
-                    if (_originalSlots[i] == null)
-                        continue;
-
-                    try
-                    {
-                        var restored = JsonUtility.FromJson<PlayerData>(_originalSlots[i]);
-                        if (restored != null)
-                            files[i] = restored;
-                    }
-                    catch (Exception ex)
-                    {
-                        Plugin.Log.LogWarning("[SaveMirror] Could not restore save slot " + (i + 1) + ": " + ex.Message);
-                    }
-                }
-            }
+                Array.Copy(_originalSlots, files, Math.Min(_originalSlots.Length, files.Length));
 
             PlayerData.CurrentSaveFileIndex = _originalSaveIndex;
             if (!string.IsNullOrEmpty(_originalDialoguer))
@@ -416,8 +421,7 @@ namespace CupheadOnline.Sync
         static void OnSessionStarted()
         {
             ResetTransfers();
-            if (GuestSession && !_hasOriginals && PlayerData.Initialized)
-                SnapshotOriginals();
+            EnsureGuestSnapshot();
         }
 
         static void OnSessionEnded()
@@ -434,6 +438,7 @@ namespace CupheadOnline.Sync
         static void ResetTransfers()
         {
             _broadcastQueued = false;
+            _incomingTransferId = 0;
             _incomingChunks = null;
             _pendingMirror = null;
             _pendingSlot = -1;

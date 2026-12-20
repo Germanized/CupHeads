@@ -69,6 +69,7 @@ namespace CupheadOnline.Sync
         {
             if (!MultiplayerSession.IsActive
              || !MultiplayerSession.IsHost
+             || ExtraParticipantTracker.LiveCount == 0
              || Plugin.Net == null
              || !Plugin.Net.IsConnected)
             {

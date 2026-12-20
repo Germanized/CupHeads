@@ -83,6 +83,7 @@ namespace CupheadOnline.UI
 
         sealed class RowView
         {
+            public int Id;
             public GameObject Go;
             public Text Action;
             public Text Label;
@@ -226,8 +227,9 @@ namespace CupheadOnline.UI
             {
                 seat.Box.sprite = box;
                 seat.Box.type = box.border != Vector4.zero ? Image.Type.Sliced : Image.Type.Simple;
-                seat.Box.color = Color.white;
             }
+            // Keep pale lettering legible through the game's film treatment.
+            seat.Box.color = info.Occupied ? new Color(.57f, .54f, .59f, 1f) : Color.white;
             var noise = NativeUiKit.SlotNoise(info.Occupied, info.Mugman);
             seat.Noise.enabled = noise != null;
             if (noise != null && seat.Noise.sprite != noise)
@@ -240,7 +242,7 @@ namespace CupheadOnline.UI
             seat.Mystery.enabled = !info.Occupied;
 
             Color text = info.Occupied ? NativeUiKit.SlotSelectedText : NativeUiKit.InkSoft;
-            Color soft = new Color(text.r, text.g, text.b, text.a * 0.82f);
+            Color soft = new Color(text.r, text.g, text.b, text.a * 0.96f);
             Set(seat.Title, info.Title, text);
             Set(seat.Name, info.Name, text);
             Set(seat.Detail, info.Detail, info.Occupied ? soft : (info.DetailColor.a > 0f ? info.DetailColor : NativeUiKit.InkSoft));
@@ -254,6 +256,22 @@ namespace CupheadOnline.UI
                 var edge = (RectTransform)seat.Swatch.transform.parent;
                 edge.anchoredPosition = new Vector2(48f - 116f + titleWidth + 16f, 28f);
             }
+        }
+
+        // Resolve to the identity that was drawn, even if the live network
+        // phase has changed since the pointer went down.
+        internal RectTransform RowRect(int id)
+        {
+            foreach (var row in _rows)
+                if (row.Id == id && row.Go.activeSelf) return (RectTransform)row.Go.transform;
+            return null;
+        }
+
+        internal int RowAt(Vector2 screen)
+        {
+            foreach (var row in _rows)
+                if (MenuPointer.Hit((RectTransform)row.Go.transform, screen)) return row.Id;
+            return -1;
         }
 
         public void SetRows(IList<LobbyRow> rows, int selected)
@@ -284,7 +302,10 @@ namespace CupheadOnline.UI
                     y -= step * 0.45f;
 
                 if (!view.Go.activeSelf) view.Go.SetActive(true);
-                ((RectTransform)view.Go.transform).anchoredPosition = new Vector2(0f, y);
+                view.Id = row.Id;
+                var bounds = (RectTransform)view.Go.transform;
+                bounds.sizeDelta = new Vector2(CardWidth - 80f, step);
+                bounds.anchoredPosition = new Vector2(0f, y);
                 y -= step;
 
                 bool isSelected = i == selected;

@@ -1,301 +1,131 @@
-using System;
+using CupheadOnline.Sync;
 using UnityEngine;
 using UnityEngine.UI;
-using CupheadOnline.Sync;
 
 namespace CupheadOnline.UI
 {
-    /// <summary>
-    /// Compact battle QoL readout: timer, deaths, retries, parries, and quick
-    /// hotkey hints. It deliberately avoids gameplay changes.
-    /// </summary>
-    public sealed class BattleAssistHud : MonoBehaviour
+    public static class BattleAssistHud
     {
-        public static BattleAssistHud Instance { get; private set; }
+        static GameObject _canvas;
+        static Text _clock, _score, _scaling;
+        static Levels? _battle;
+        static Level _attempt;
+        static int _deaths, _parries, _retries;
+        static int _seconds;
+        static float _multiplier;
+        static bool _dirty;
 
-        private static readonly Color TitleColour = new Color(0.95f, 0.86f, 0.42f, 1f);
-        private static readonly Color BodyColour = new Color(0.95f, 0.91f, 0.76f, 0.96f);
-        private static readonly Color HintColour = new Color(0.72f, 0.70f, 0.62f, 0.92f);
-        private static readonly Color BgColour = new Color(0.05f, 0.03f, 0.02f, 0.74f);
-
-        private static string _trackedLevel = string.Empty;
-        private static float _lastTimerTickAt = -1f;
-        private static float _elapsedSeconds;
-        private static int _deaths;
-        private static int _retries;
-        private static int _parries;
-
-        private CanvasGroup _canvasGroup;
-        private RectTransform _panelRect;
-        private Text _title;
-        private Text _body;
-        private Text _hint;
-
-        public static float ElapsedSeconds => Mathf.Max(0f, _elapsedSeconds);
-
-        internal static bool TryGetPanelScreenRect(out Rect rect)
+        static bool TrackBattle()
         {
-            rect = new Rect();
-            if (Instance == null
-             || Instance._panelRect == null
-             || Instance._canvasGroup == null
-             || Instance._canvasGroup.alpha <= 0.01f)
-            {
+            var level = Level.Current;
+            if (level == null || level.LevelType != Level.Type.Battle)
                 return false;
-            }
 
-            var corners = new Vector3[4];
-            Instance._panelRect.GetWorldCorners(corners);
-            float minX = corners[0].x;
-            float minY = corners[0].y;
-            float maxX = corners[0].x;
-            float maxY = corners[0].y;
-            for (int i = 1; i < corners.Length; i++)
+            if (_battle != level.CurrentLevel)
             {
-                minX = Mathf.Min(minX, corners[i].x);
-                minY = Mathf.Min(minY, corners[i].y);
-                maxX = Mathf.Max(maxX, corners[i].x);
-                maxY = Mathf.Max(maxY, corners[i].y);
+                Reset();
+                _battle = level.CurrentLevel;
             }
-
-            rect = Rect.MinMaxRect(minX, minY, maxX, maxY);
-            return rect.width > 1f && rect.height > 1f;
+            else if (_attempt != level)
+            {
+                // Count the new attempt once it actually loads. A guest may
+                // request Retry twice, or follow a host retry without requesting it.
+                _retries++;
+                _dirty = true;
+            }
+            _attempt = level;
+            return true;
         }
 
         public static void Tick()
         {
-            if (!Plugin.ShowBattleAssistHud || !IsBattleActive())
+            if (SceneLoader.CurrentlyLoading)
+                return;
+            if (!TrackBattle())
+            {
+                if (_battle.HasValue) Reset();
+                return;
+            }
+            if (!Plugin.ShowBattleAssistHud)
             {
                 Hide();
                 return;
             }
 
-            Ensure();
-            TrackCurrentBattle();
-            UpdateTimer();
-            if (Instance != null)
-                Instance.Refresh();
+            if (_canvas == null) Create();
+            int seconds = Mathf.Max(0, Mathf.FloorToInt(_attempt.LevelTime));
+            if (seconds != _seconds)
+            {
+                _seconds = seconds;
+                _clock.text = (seconds / 60).ToString("00") + ":" + (seconds % 60).ToString("00");
+            }
+            if (_dirty)
+            {
+                _dirty = false;
+                _score.text = "Deaths " + _deaths + "    Parries " + _parries + "    Retries " + _retries;
+            }
+
+            float multiplier = Plugin.BossHpScalingEnabled ? BossHealthScaler.CurrentMultiplier : 1f;
+            if (multiplier != _multiplier)
+            {
+                _multiplier = multiplier;
+                _scaling.text = multiplier > 1.0001f ? "HP x" + multiplier.ToString("0.00") : "";
+            }
         }
 
-        public static void RecordLocalDeath(LevelPlayerController player)
+        static bool IsLocal(AbstractPlayerController player)
         {
-            if (!ShouldCountPlayer(player))
-                return;
+            return player != null && player.id == (MultiplayerSession.IsActive ? MultiplayerSession.LocalId : PlayerId.PlayerOne);
+        }
 
-            TrackCurrentBattle();
+        public static void RecordLocalDeath(AbstractPlayerController player)
+        {
+            if (!IsLocal(player) || !TrackBattle()) return;
             _deaths++;
+            _dirty = true;
         }
 
-        public static void RecordRetry()
+        public static void RecordLocalParry(AbstractPlayerController player)
         {
-            if (!IsBattleActive())
-                return;
-
-            _retries++;
-            _elapsedSeconds = 0f;
-            _lastTimerTickAt = Time.unscaledTime;
-        }
-
-        public static void RecordLocalParry(LevelPlayerController player)
-        {
-            if (!ShouldCountPlayer(player))
-                return;
-
-            TrackCurrentBattle();
+            if (!IsLocal(player) || !TrackBattle()) return;
             _parries++;
+            _dirty = true;
         }
 
-        public static void Reset()
+        static void Create()
         {
-            _trackedLevel = string.Empty;
-            _lastTimerTickAt = -1f;
-            _elapsedSeconds = 0f;
-            _deaths = 0;
-            _retries = 0;
-            _parries = 0;
-            Hide();
+            _canvas = NativeUiKit.MakeOverlayCanvas("CupHeads_BattleAssist", 142);
+            var card = NativeUiKit.MakeCard(_canvas, "Score", Vector2.zero, new Vector2(360f, 100f), false, null);
+            var rt = card.rectTransform;
+            rt.anchorMin = rt.anchorMax = rt.pivot = new Vector2(0f, 1f);
+            rt.anchoredPosition = new Vector2(28f, -24f);
+            _clock = NativeUiKit.MakeText(card.gameObject, "Time", FontRole.Vogue, 28, NativeUiKit.Red,
+                TextAnchor.MiddleLeft, new Vector2(-80f, 15f), new Vector2(144f, 34f));
+            _scaling = NativeUiKit.MakeText(card.gameObject, "Scale", FontRole.Memphis, 19, NativeUiKit.InkSoft,
+                TextAnchor.MiddleRight, new Vector2(80f, 15f), new Vector2(144f, 30f));
+            _score = NativeUiKit.MakeText(card.gameObject, "Totals", FontRole.Memphis, 18, NativeUiKit.Ink,
+                TextAnchor.MiddleLeft, new Vector2(0f, -15f), new Vector2(304f, 26f));
+            _score.resizeTextForBestFit = true;
+            _score.resizeTextMinSize = 13;
+            _score.resizeTextMaxSize = 18;
+            _dirty = true;
+            _seconds = -1;
+            _multiplier = -1f;
         }
 
         public static void Hide()
         {
-            if (Instance == null)
-                return;
-
-            Destroy(Instance.gameObject);
-            Instance = null;
+            if (_canvas != null) Object.Destroy(_canvas);
+            _canvas = null;
+            _clock = _score = _scaling = null;
         }
 
-        private static void Ensure()
+        public static void Reset()
         {
-            if (Instance != null)
-                return;
-
-            var go = new GameObject("CupHeads_BattleAssistHud");
-            DontDestroyOnLoad(go);
-            Instance = go.AddComponent<BattleAssistHud>();
-        }
-
-        private void Awake()
-        {
-            var canvas = gameObject.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 142;
-
-            var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-
-            gameObject.AddComponent<GraphicRaycaster>();
-
-            var panel = new GameObject("BattleAssistPanel");
-            panel.transform.SetParent(transform, false);
-            var rt = panel.AddComponent<RectTransform>();
-            _panelRect = rt;
-            rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
-            rt.pivot = new Vector2(0f, 1f);
-            rt.anchoredPosition = new Vector2(18f, -18f);
-            rt.sizeDelta = new Vector2(330f, 92f);
-
-            var bg = panel.AddComponent<Image>();
-            CupheadUiTheme.StyleCard(bg, dark: true);
-
-            _canvasGroup = panel.AddComponent<CanvasGroup>();
-            _canvasGroup.interactable = false;
-            _canvasGroup.blocksRaycasts = false;
-            _canvasGroup.alpha = 1f;
-
-            _title = MakeText(panel, "BATTLE ASSIST", 13, TitleColour, new Vector2(14f, -12f), new Vector2(300f, 20f), TextAnchor.MiddleLeft);
-            _body = MakeText(panel, string.Empty, 12, BodyColour, new Vector2(14f, -42f), new Vector2(300f, 32f), TextAnchor.UpperLeft);
-            _body.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _hint = MakeText(panel, "F6 RESYNC  F7 BARS  F9 COPY DIAG  F10 HIDE", 9, HintColour, new Vector2(14f, -76f), new Vector2(302f, 18f), TextAnchor.MiddleLeft);
-        }
-
-        private void OnDestroy()
-        {
-            if (Instance == this)
-                Instance = null;
-        }
-
-        private void Refresh()
-        {
-            CupheadUiTheme.RefreshLabelFonts(gameObject);
-
-            if (_canvasGroup != null)
-                _canvasGroup.alpha = Plugin.ShowBattleAssistHud ? 1f : 0f;
-
-            string title = "BATTLE ASSIST";
-            if (Level.Current != null)
-                title = CleanLevelName(Level.Current.CurrentLevel.ToString());
-            if (_title != null && _title.text != title)
-                _title.text = title;
-
-            string body = "TIME " + FormatTime(ElapsedSeconds)
-                + "   DEATHS " + _deaths
-                + Environment.NewLine
-                + "RETRIES " + _retries
-                + "   PARRIES " + _parries;
-
-            if (Plugin.BossHpScalingEnabled && BossHealthScaler.CurrentMultiplier > 1.0001f)
-                body += "   HP x" + BossHealthScaler.CurrentMultiplier.ToString("0.00");
-
-            if (_body != null && _body.text != body)
-                _body.text = body;
-
-            if (_hint != null)
-                _hint.gameObject.SetActive(Plugin.EnableQoLHotkeys);
-        }
-
-        private static void TrackCurrentBattle()
-        {
-            if (!IsBattleActive())
-                return;
-
-            string levelKey = Level.Current.CurrentLevel.ToString();
-            if (string.Equals(_trackedLevel, levelKey, StringComparison.OrdinalIgnoreCase))
-                return;
-
-            _trackedLevel = levelKey;
-            _lastTimerTickAt = Time.unscaledTime;
-            _elapsedSeconds = 0f;
-            _deaths = 0;
-            _retries = 0;
-            _parries = 0;
-        }
-
-        private static void UpdateTimer()
-        {
-            float now = Time.unscaledTime;
-            if (_lastTimerTickAt < 0f)
-            {
-                _lastTimerTickAt = now;
-                return;
-            }
-
-            bool paused;
-            try { paused = PauseManager.state == PauseManager.State.Paused || CupheadTime.IsPaused(); }
-            catch { paused = PauseManager.state == PauseManager.State.Paused; }
-
-            if (!paused)
-                _elapsedSeconds += Mathf.Max(0f, now - _lastTimerTickAt);
-
-            _lastTimerTickAt = now;
-        }
-
-        private static bool ShouldCountPlayer(LevelPlayerController player)
-        {
-            if (player == null)
-                return false;
-
-            if (MultiplayerSession.IsActive)
-                return player.id == MultiplayerSession.LocalId;
-
-            return player.id == PlayerId.PlayerOne;
-        }
-
-        private static bool IsBattleActive()
-        {
-            try
-            {
-                return Level.Current != null && Level.Current.LevelType == Level.Type.Battle;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static Text MakeText(
-            GameObject parent,
-            string content,
-            int size,
-            Color color,
-            Vector2 position,
-            Vector2 sizeDelta,
-            TextAnchor anchor)
-        {
-            return CupheadUiTheme.MakeLabel(
-                parent, content, size, color, position, sizeDelta,
-                anchor, new Vector2(0f, 1f));
-        }
-
-        private static string FormatTime(float seconds)
-        {
-            int minutes = Mathf.FloorToInt(seconds / 60f);
-            float remainder = seconds - minutes * 60f;
-            return minutes.ToString("00") + ":" + remainder.ToString("00.0");
-        }
-
-        private static string CleanLevelName(string value)
-        {
-            if (string.IsNullOrEmpty(value))
-                return "BATTLE ASSIST";
-
-            string text = value.Replace("level_", string.Empty)
-                .Replace("scene_", string.Empty)
-                .Replace("_", " ")
-                .Trim();
-
-            return text.ToUpperInvariant();
+            _attempt = null;
+            _battle = null;
+            _deaths = _parries = _retries = 0;
+            Hide();
         }
     }
 }

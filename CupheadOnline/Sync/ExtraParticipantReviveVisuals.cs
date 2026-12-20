@@ -138,6 +138,8 @@ namespace CupheadOnline.Sync
             {
                 var request = new ReviveRequestPacket
                 {
+                    TargetParticipantId = tag.ParticipantId,
+                    IsParry = true,
                     PosX = effect.transform.position.x,
                     PosY = effect.transform.position.y,
                     Tick = MultiplayerSession.Tick,
@@ -147,8 +149,7 @@ namespace CupheadOnline.Sync
                 {
                     ParticipantReviveController.ResolveHostReviveRequest(
                         (byte)MultiplayerSession.LocalId,
-                        effect.transform.position,
-                        request.Tick,
+                        request,
                         Plugin.Net);
                 }
                 else

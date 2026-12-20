@@ -4,10 +4,10 @@ using CupheadOnline.UI;
 
 namespace CupheadOnline.Patches
 {
-    [HarmonyPatch(typeof(LevelPlayerController), "OnDeath")]
+    [HarmonyPatch(typeof(AbstractPlayerController), "OnDeath")]
     public static class LevelPlayerDeathStatsPatch
     {
-        static void Prefix(LevelPlayerController __instance, PlayerId playerId)
+        static void Prefix(AbstractPlayerController __instance)
         {
             BattleAssistHud.RecordLocalDeath(__instance);
             if (!MultiplayerSession.IsActive) return;
@@ -21,7 +21,6 @@ namespace CupheadOnline.Patches
     {
         static void Prefix()
         {
-            BattleAssistHud.RecordRetry();
             if (!MultiplayerSession.IsActive) return;
             SessionSync.RecordLocalRetry();
         }

@@ -19,13 +19,17 @@ namespace CupheadOnline.Sync
                 return;
             }
 
-            int slot = Mathf.Clamp(pkt.SlotIndex, 0, 2);
+            if (pkt.SlotIndex > 2 || !SaveMirror.EnsureGuestSnapshot()) return;
+            int slot = pkt.SlotIndex;
             var mapScene = (Scenes)pkt.CurrentMapScene;
 
             PlayerData.CurrentSaveFileIndex = slot;
             PlayerManager.SetPlayerCanSwitch(PlayerId.PlayerOne, false);
             PlayerManager.player1IsMugman = pkt.Player1IsMugman;
-            PlayerData.inGame = false;
+            // A recovery bundle rebroadcasts the slot while a fight or map
+            // can still be running. Preserve the native gameplay state.
+            if (Level.Current == null && Map.Current == null && !SceneLoader.CurrentlyLoading)
+                PlayerData.inGame = false;
 
             var data = PlayerData.GetDataForSlot(slot);
             if (data != null)

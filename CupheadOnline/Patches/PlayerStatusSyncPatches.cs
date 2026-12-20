@@ -46,7 +46,10 @@ namespace CupheadOnline.Patches
     {
         static bool Prefix(PlayerDeathEffect __instance)
         {
-            return !ExtraParticipantReviveVisuals.HandleParrySwitch(__instance);
+            if (ExtraParticipantReviveVisuals.HandleParrySwitch(__instance))
+                return false;
+            ParticipantReviveController.ReportParry(__instance);
+            return true;
         }
     }
 
@@ -74,7 +77,9 @@ namespace CupheadOnline.Patches
             if (!MultiplayerSession.IsBodyOwnedLocally(player.id))
                 return;
 
-            ParticipantStatusTracker.PushLocalStatus(player);
+            // OnHealthChanged runs *inside* TakeDamage. Send the final status
+            // from TickOwnedStatus, after the reliable hit has been queued.
+            ParticipantStatusTracker.CaptureLocal(player);
         }
     }
 }

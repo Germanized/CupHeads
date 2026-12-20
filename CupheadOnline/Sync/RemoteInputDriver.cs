@@ -73,6 +73,9 @@ namespace CupheadOnline.Sync
             if (state.HasReceivedTick && !NetTick.IsNewer(pkt.Tick, state.LastReceivedTick))
                 return;
 
+            // Menus and disabled (dead) motors don't call Tick. Expire the
+            // baseline here too, before interpreting a resumed counter as a tap.
+            Tick(participantId);
             uint previousButtons = state.HasData ? state.Current.Buttons : 0u;
             float now = Time.realtimeSinceStartup;
 
@@ -197,6 +200,7 @@ namespace CupheadOnline.Sync
             {
                 state.Current = default(InputFramePacket);
                 state.HasData = false;
+                state.HasCounters = false;
                 for (int b = 0; b < ButtonCount; b++)
                 {
                     state.Down[b].Active = false;

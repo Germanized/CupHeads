@@ -101,14 +101,17 @@ namespace CupheadOnline.Net
                         break;
                     }
 
-                    RngSync.SetSeed(pkt.RngSeed);
-                    ApplyHostMode(pkt.Mode);
-                    SceneSyncState.AllowNextClientLevelLoad();
-                    SceneLoader.LoadLevel(
-                        (Levels)pkt.LevelEnum,
-                        ToTransition(pkt.TransitionStart, SceneLoader.Transition.Iris),
-                        ToIcon(pkt.Icon),
-                        SceneContextCodec.Decode(pkt.ContextKind));
+                    SceneInbox.Receive(() =>
+                    {
+                        RngSync.SetSeed(pkt.RngSeed);
+                        ApplyHostMode(pkt.Mode);
+                        SceneSyncState.AllowNextClientLevelLoad();
+                        SceneLoader.LoadLevel(
+                            (Levels)pkt.LevelEnum,
+                            ToTransition(pkt.TransitionStart, SceneLoader.Transition.Iris),
+                            ToIcon(pkt.Icon),
+                            SceneContextCodec.Decode(pkt.ContextKind));
+                    });
                     break;
                 }
 
@@ -123,18 +126,21 @@ namespace CupheadOnline.Net
                         break;
                     }
 
-                    RngSync.SetSeed(pkt.RngSeed);
-                    ApplyHostMode(pkt.Mode);
-                    if (System.Enum.IsDefined(typeof(Levels), pkt.CurrentLevel))
-                        SceneLoader.SetCurrentLevel((Levels)pkt.CurrentLevel);
+                    SceneInbox.Receive(() =>
+                    {
+                        RngSync.SetSeed(pkt.RngSeed);
+                        ApplyHostMode(pkt.Mode);
+                        if (System.Enum.IsDefined(typeof(Levels), pkt.CurrentLevel))
+                            SceneLoader.SetCurrentLevel((Levels)pkt.CurrentLevel);
 
-                    SceneSyncState.AllowNextClientSceneLoad();
-                    SceneLoader.LoadScene(
-                        (Scenes)pkt.SceneEnum,
-                        ToTransition(pkt.TransitionStart, SceneLoader.Transition.Fade),
-                        ToTransition(pkt.TransitionEnd, SceneLoader.Transition.Fade),
-                        ToIcon(pkt.Icon),
-                        SceneContextCodec.Decode(pkt.ContextKind));
+                        SceneSyncState.AllowNextClientSceneLoad();
+                        SceneLoader.LoadScene(
+                            (Scenes)pkt.SceneEnum,
+                            ToTransition(pkt.TransitionStart, SceneLoader.Transition.Fade),
+                            ToTransition(pkt.TransitionEnd, SceneLoader.Transition.Fade),
+                            ToIcon(pkt.Icon),
+                            SceneContextCodec.Decode(pkt.ContextKind));
+                    });
                     break;
                 }
 
@@ -148,6 +154,9 @@ namespace CupheadOnline.Net
                     {
                         case LevelSyncKind.Go:
                             LevelReadyGate.OnHostGo(pkt.LevelEnum);
+                            break;
+                        case LevelSyncKind.Lost:
+                            LevelOutcomeSync.OnHostLevelLost(pkt.LevelEnum);
                             break;
                         case LevelSyncKind.Won:
                             LevelOutcomeSync.OnHostLevelWon(pkt.LevelEnum);
@@ -220,7 +229,8 @@ namespace CupheadOnline.Net
                 {
                     var pkt = new SessionSignalPacket();
                     pkt.Read(r);
-                    SessionSync.ApplySessionSignal(pkt);
+                    if (pkt.AppliesTo(RngSync.CurrentSeed))
+                        SessionSync.ApplySessionSignal(pkt);
                     break;
                 }
 
@@ -228,13 +238,13 @@ namespace CupheadOnline.Net
                 {
                     var pkt = new PlayerStatusPacket();
                     pkt.Read(r);
-                    ParticipantStatusTracker.Apply(pkt);
-                    ParticipantStatusTracker.ApplyOwnerStats(pkt);
+                    ParticipantStatusTracker.Receive(pkt);
                     break;
                 }
 
                 case PacketType.ReviveGrant:
                 {
+                    if (!MultiplayerSession.IsClient) break;
                     var pkt = new ReviveGrantPacket();
                     pkt.Read(r);
                     ParticipantReviveController.ApplyGrant(pkt);
@@ -249,10 +259,13 @@ namespace CupheadOnline.Net
                     if (!MultiplayerSession.IsActive || MultiplayerSession.IsHost)
                         MultiplayerSession.StartAsClient();
                     SessionSync.ApplySessionStart(pkt);
+                    if (SceneInbox.HasPending || SceneLoader.CurrentlyLoading)
+                        break;
 
                     if (!pkt.IsInLevel || pkt.CurrentLevel < 0)
                     {
-                        RngSync.SetSeed(pkt.RngSeed);
+                        if (RngSync.CurrentSeed != pkt.RngSeed)
+                            RngSync.SetSeed(pkt.RngSeed);
                         break;
                     }
 
@@ -262,10 +275,9 @@ namespace CupheadOnline.Net
                         break;
                     }
 
-                    // A recovery bundle is "get into the host's level", never
-                    // "restart it": reloading a level we are already fighting in
-                    // would throw this peer back to the intro mid-fight.
-                    if (IsInLevel(pkt.CurrentLevel) || SceneLoader.CurrentlyLoading)
+                    // Same level, different seed means a missed retry. Merely
+                    // changing the seed would keep the previous attempt's HP.
+                    if (IsInLevel(pkt.CurrentLevel) && pkt.RngSeed == RngSync.CurrentSeed)
                         break;
 
                     RngSync.SetSeed(pkt.RngSeed);

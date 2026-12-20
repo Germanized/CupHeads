@@ -51,6 +51,15 @@
 
   <!-- Unity engine assemblies – do not copy (already in game) -->
   <ItemGroup>
+    <EmbeddedResource Include="UI/Germanized.png" LogicalName="CupheadOnline.Germanized.png" />
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(ManagedDir)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputModule">
+      <HintPath>$(ManagedDir)\UnityEngine.InputModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine">
       <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
       <Private>false</Private>

@@ -27,6 +27,7 @@ namespace CupheadOnline.Sync
 
         // Host: the guest reported this level loaded.
         static int _guestReadyLevel = int.MinValue;
+        static int _startedLevel = int.MinValue;
         static float _guestReadyAt = -1000f;
 
         // Guest: the host released this level.
@@ -50,12 +51,19 @@ namespace CupheadOnline.Sync
         /// <summary>Called from the Level.Start postfix on both peers.</summary>
         public static void OnLevelStarted()
         {
-            if (!Active || Level.Current == null)
+            if (Level.Current == null)
                 return;
 
             int levelEnum;
             try { levelEnum = (int)Level.Current.CurrentLevel; }
             catch { return; }
+            _startedLevel = levelEnum;
+            if (!Active)
+            {
+                if (MultiplayerSession.IsHost && _guestReadyLevel == levelEnum)
+                    SendGo(levelEnum);
+                return;
+            }
 
             if (MultiplayerSession.IsClient)
             {
@@ -97,7 +105,7 @@ namespace CupheadOnline.Sync
             _guestReadyAt = Time.unscaledTime;
 
             int currentLevel = CurrentLevelEnum();
-            if (currentLevel != pkt.LevelEnum)
+            if (currentLevel != pkt.LevelEnum || _startedLevel != pkt.LevelEnum)
                 return;
 
             // Either we were holding for them, or we are already running and the
@@ -133,15 +141,18 @@ namespace CupheadOnline.Sync
 
             if (Time.unscaledTime >= _holdDeadline)
             {
+                int level = _holdingLevel;
                 Release("Continuing without partner confirmation.");
                 if (MultiplayerSession.IsHost)
-                    SendGo(_holdingLevel);
+                    SendGo(level);
             }
         }
 
         /// <summary>A new scene load started: forget signals that belong to the previous attempt.</summary>
         public static void OnSceneLoadStarted()
         {
+            OnSceneChanged();
+            _startedLevel = int.MinValue;
             _guestReadyLevel = int.MinValue;
             _goLevel = int.MinValue;
         }
